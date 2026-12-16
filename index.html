@@ -343,6 +343,16 @@
       <span id="globalLoadingText">正在從試算表載入最新經費與簽付資料...</span>
     </div>
 
+    <!-- 體驗帳號（沙盒試用模式）安全提示橫幅 -->
+    <div id="trialModeBanner" class="hidden bg-amber-50 border-b border-amber-300 py-2.5 px-4 text-xs sm:text-sm text-amber-950">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <span class="font-bold">🧪 體驗帳號（沙盒試用模式）</span>：您可完整試用新增簽付單（含多受款人自動配號）、修改、刪除、批示審核與 A4 動支單列印；<strong class="text-red-700">所有操作皆僅於本機瀏覽器模擬，絕不會寫入 Google 試算表</strong>。
+        </div>
+        <span class="text-[11px] px-2 py-0.5 rounded bg-amber-200/80 text-amber-900 font-semibold">點擊「重新同步」或重新整理即還原資料</span>
+      </div>
+    </div>
+
     <!-- 主內容容器 -->
     <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
 
@@ -706,6 +716,7 @@
                 <label for="approveSendDateInput" class="form-label text-xs text-emerald-900">送出動支單日期 (C欄)</label>
                 <input type="date" id="approveSendDateInput" class="form-input !py-1.5 text-sm" />
                 <div id="approveRocPreview" class="text-[11px] text-emerald-700 mt-0.5 font-medium"></div>
+                <div id="trialApprovalNote" class="hidden text-[11px] text-amber-700 mt-0.5 font-semibold">🧪 體驗模式：僅模擬核准鎖定與月實支試算，不會寫入試算表</div>
               </div>
               <button type="button" id="batchApproveBtn" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm disabled:opacity-50">
                 ✅ 核准已勾選案件 (<span id="selectedApproveCount">0</span>)

@@ -102,7 +102,8 @@
     selectedPendingSet: {},
     currentPrintVoucher: null,
     currentPrintDetails: { items: [], reason: '', evalDate: '', deliveryDate: '', deliveryPlace: '' },
-    isBusy: false
+    isBusy: false,
+    trialBaseline: null
   };
 
   // =========================================================================
@@ -172,6 +173,10 @@
 
   function isReviewer() {
     return Boolean(state.user && (state.user.role === '審核者' || state.user.role === '管理員'));
+  }
+
+  function isTrialUser() {
+    return Boolean(state.user && state.user.role === '體驗帳號');
   }
 
   // =========================================================================
@@ -427,14 +432,20 @@
     if (!state.user) return;
     document.getElementById('userNameBadge').textContent = state.user.username || state.user.email;
     const roleEl = document.getElementById('userRoleBadge');
-    roleEl.textContent = state.user.role || '一般同仁';
-    if (state.user.role === '管理員') {
+    const trialMode = isTrialUser();
+    roleEl.textContent = trialMode ? '🧪 體驗帳號（僅模擬）' : (state.user.role || '一般同仁');
+    if (trialMode) {
+      roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300';
+    } else if (state.user.role === '管理員') {
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800';
     } else if (state.user.role === '審核者') {
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800';
     } else {
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800';
     }
+
+    const trialBanner = document.getElementById('trialModeBanner');
+    if (trialBanner) trialBanner.classList.toggle('hidden', !trialMode);
 
     const avatar = document.getElementById('userAvatar');
     if (state.user.picture) {
@@ -444,11 +455,13 @@
       avatar.classList.add('hidden');
     }
 
-    // 審核分頁角色控管顯示
+    // 審核分頁角色控管顯示（體驗帳號亦可於沙盒內體驗完整審核流程，但不寫入試算表）
     const revBox = document.getElementById('reviewerControlsBox');
     const nonRevBox = document.getElementById('nonReviewerNoticeBox');
     const selAllCb = document.getElementById('selectAllPendingCheckbox');
-    if (isReviewer()) {
+    const trialAppNote = document.getElementById('trialApprovalNote');
+    if (trialAppNote) trialAppNote.classList.toggle('hidden', !trialMode);
+    if (isReviewer() || trialMode) {
       revBox.classList.remove('hidden');
       nonRevBox.classList.add('hidden');
       if (selAllCb) selAllCb.disabled = false;
@@ -473,8 +486,9 @@
       if (!res || !res.success) {
         throw new Error((res && res.error) || '讀取初始化資料失敗');
       }
+      state.trialBaseline = null;
       applyInitialData(res);
-      if (!isInitial) showToast('已同步最新試算表資料！', 'success');
+      if (!isInitial) showToast(isTrialUser() ? '已從試算表重新載入唯讀基準資料（模擬資料已還原）！' : '已同步最新試算表資料！', 'success');
     } catch (err) {
       showToast('資料載入失敗：' + err.message, 'error');
     } finally {
@@ -516,6 +530,10 @@
     state.budgetOverview = data.budgetOverview || null;
     if (data.spreadsheetId) state.spreadsheetId = data.spreadsheetId;
 
+    if (isTrialUser() && state.budgetOverview && !state.trialBaseline) {
+      captureTrialBaseline();
+    }
+
     const sheetLink = document.getElementById('openSpreadsheetLink');
     if (sheetLink) {
       sheetLink.href = 'https://docs.google.com/spreadsheets/d/' + state.spreadsheetId + '/edit';
@@ -530,6 +548,163 @@
     document.getElementById('pendingCountBadge').textContent = pendingCount;
 
     populateFormStaticOptions();
+    populateFilterDropdowns();
+    renderDashboard();
+    renderRecordsTable();
+    renderApprovalTable();
+    updateFormHintsAndTotals();
+  }
+
+  // =========================================================================
+  // --- 體驗帳號（沙盒試用模式）：本機模擬增刪改審核，絕不寫入試算表 ---
+  // =========================================================================
+
+  function aggregateVouchersStats_(vouchers) {
+    const byProj = {};
+    const byProjCode = {};
+    const approvedByCode = {};
+    let pendingCount = 0;
+    let pendingAmount = 0;
+
+    (vouchers || []).forEach(function (v) {
+      const amt = Number(v.totalAmount) || 0;
+      const rowCnt = (v.payees && v.payees.length) ? v.payees.length : 1;
+      if (!v.isApproved) {
+        pendingCount++;
+        pendingAmount += amt;
+      } else if (v.code3) {
+        approvedByCode[v.code3] = (approvedByCode[v.code3] || 0) + amt;
+      }
+      if (v.source) {
+        if (!byProj[v.source]) byProj[v.source] = { total: 0, approved: 0, pending: 0, count: 0 };
+        byProj[v.source].total += amt;
+        byProj[v.source].count += rowCnt;
+        if (v.isApproved) byProj[v.source].approved += amt;
+        else byProj[v.source].pending += amt;
+        if (v.code3) {
+          const pk = v.source + '||' + v.code3;
+          byProjCode[pk] = (byProjCode[pk] || 0) + amt;
+        }
+      }
+    });
+
+    return {
+      byProj: byProj,
+      byProjCode: byProjCode,
+      approvedByCode: approvedByCode,
+      pendingCount: pendingCount,
+      pendingAmount: pendingAmount
+    };
+  }
+
+  function captureTrialBaseline() {
+    if (!state.budgetOverview) return;
+    state.trialBaseline = {
+      budgetOverview: JSON.parse(JSON.stringify(state.budgetOverview)),
+      stats: aggregateVouchersStats_(state.vouchers)
+    };
+  }
+
+  function trialAllocateNextCode(baseCode15, excludeVoucherCode) {
+    const used = {};
+    state.vouchers.forEach(function (v) {
+      if (excludeVoucherCode && v.voucherCode === excludeVoucherCode) return;
+      if (/^\d+-\d+-\d{10}$/.test(v.voucherCode || '') && v.voucherCode.slice(0, 15) === baseCode15) {
+        const tail3 = parseInt(v.voucherCode.slice(15), 10);
+        if (tail3 >= 1) used[tail3] = true;
+      }
+    });
+    let n = 1;
+    while (used[n]) n++;
+    return baseCode15 + ('000' + n).slice(-3);
+  }
+
+  function trialRecomputeClientState() {
+    // 1. 重算每個 15 碼科目的下一個自動補缺流水號
+    const newNextMap = {};
+    Object.keys(state.voucherTypeMap || {}).forEach(function (k) {
+      if (k.length === 15) {
+        newNextMap[k] = trialAllocateNextCode(k, null).slice(15);
+      }
+    });
+    state.nextSerialMap = newNextMap;
+
+    // 2. 依初始基準與目前模擬簽付單重算經費總覽
+    if (state.trialBaseline && state.trialBaseline.budgetOverview) {
+      const baseBo = state.trialBaseline.budgetOverview;
+      const baseSt = state.trialBaseline.stats;
+      const curSt = aggregateVouchersStats_(state.vouchers);
+      const bo = JSON.parse(JSON.stringify(baseBo));
+
+      bo.pendingSummary = {
+        voucherCount: curSt.pendingCount,
+        totalAmount: curSt.pendingAmount
+      };
+
+      const newProjMap = {};
+      (bo.projects || []).forEach(function (p) {
+        const bP = baseSt.byProj[p.name] || { total: 0, approved: 0, pending: 0, count: 0 };
+        const cP = curSt.byProj[p.name] || { total: 0, approved: 0, pending: 0, count: 0 };
+        p.usedTotal = Math.max(0, p.usedTotal + (cP.total - bP.total));
+        p.approvedUsed = Math.max(0, p.approvedUsed + (cP.approved - bP.approved));
+        p.pendingUsed = Math.max(0, p.pendingUsed + (cP.pending - bP.pending));
+        p.recordCount = Math.max(0, p.recordCount + (cP.count - bP.count));
+        p.remaining = p.totalBudget - p.usedTotal;
+        (p.allocations || []).forEach(function (a) {
+          const pk = p.name + '||' + a.code3;
+          const deltaPC = (curSt.byProjCode[pk] || 0) - (baseSt.byProjCode[pk] || 0);
+          a.used = Math.max(0, a.used + deltaPC);
+          a.remaining = a.allocated - a.used;
+        });
+        newProjMap[p.name] = p;
+      });
+      bo.projectMap = newProjMap;
+
+      let totalInternalApprovedDelta = 0;
+      const newSubMap = {};
+      const applySubDelta = function (sub, isInternal) {
+        const delta = (curSt.approvedByCode[sub.code3] || 0) - (baseSt.approvedByCode[sub.code3] || 0);
+        if (delta !== 0) {
+          sub.totalSpent += delta;
+          sub.balance -= delta;
+          sub.allocatable -= delta;
+          if (isInternal) totalInternalApprovedDelta += delta;
+        }
+        if (sub.voucherBaseCode) newSubMap[sub.voucherBaseCode] = sub;
+        if (sub.code3) newSubMap[sub.code3] = sub;
+      };
+      (bo.internalSubjects || []).forEach(function (s) { applySubDelta(s, true); });
+      if (bo.internalTotals && totalInternalApprovedDelta !== 0) {
+        bo.internalTotals.totalSpent += totalInternalApprovedDelta;
+        bo.internalTotals.balance -= totalInternalApprovedDelta;
+        bo.internalTotals.allocatable -= totalInternalApprovedDelta;
+      }
+      let newSubBalTotal = 0;
+      (bo.subsidyGroups || []).forEach(function (g) {
+        let gDelta = 0;
+        (g.items || []).forEach(function (s) {
+          const d = (curSt.approvedByCode[s.code3] || 0) - (baseSt.approvedByCode[s.code3] || 0);
+          gDelta += d;
+          applySubDelta(s, false);
+        });
+        if (g.totals && gDelta !== 0) {
+          g.totals.totalSpent += gDelta;
+          g.totals.balance -= gDelta;
+          g.totals.allocatable -= gDelta;
+        }
+        if (g.totals) newSubBalTotal += g.totals.balance;
+      });
+      if ((bo.subsidyGroups || []).length > 0) {
+        bo.subsidyBalanceTotal = newSubBalTotal;
+      }
+      bo.subjectBalanceMap = newSubMap;
+      state.budgetOverview = bo;
+    }
+
+    // 3. 更新畫面徽章、篩選器、儀表板與列表
+    document.getElementById('recordsCountBadge').textContent = state.vouchers.length;
+    const pendingCount = state.vouchers.filter(function (v) { return !v.isApproved; }).length;
+    document.getElementById('pendingCountBadge').textContent = pendingCount;
     populateFilterDropdowns();
     renderDashboard();
     renderRecordsTable();
@@ -945,7 +1120,9 @@
 
     document.getElementById('editModeBanner').classList.add('hidden');
     document.getElementById('formTabTitleText').textContent = '新增簽付資料';
-    document.getElementById('submitVoucherBtnText').textContent = '💾 確認送出並寫入試算表';
+    document.getElementById('submitVoucherBtnText').textContent = isTrialUser()
+      ? '🧪 模擬送出（體驗模式不寫入試算表）'
+      : '💾 確認送出並寫入試算表';
 
     // 自動帶入登入者姓名為預設建立者（比照場館行事曆承辦人自動帶入邏輯，並保留手動修改代KEY彈性）
     const defaultCreator = (prefill && prefill.creator) || (state.user ? state.user.username : '');
@@ -994,7 +1171,9 @@
     document.getElementById('editModeBanner').classList.remove('hidden');
     document.getElementById('editingVoucherCodeText').textContent = voucher.voucherCode || ('第 ' + state.editingFallbackRow + ' 列');
     document.getElementById('formTabTitleText').textContent = '修改簽付單';
-    document.getElementById('submitVoucherBtnText').textContent = '💾 儲存修改內容';
+    document.getElementById('submitVoucherBtnText').textContent = isTrialUser()
+      ? '🧪 模擬儲存修改（不寫入試算表）'
+      : '💾 儲存修改內容';
 
     document.getElementById('f_creator').value = voucher.creator || (state.user ? state.user.username : '');
     document.getElementById('f_createDatePreview').value = (voucher.createDateDisplay || voucher.createDate || '') + '（保留原建檔日期）';
@@ -1290,11 +1469,9 @@
         '<div class="md:col-span-3">' +
           '<label class="form-label flex items-center justify-between">' +
             '<span>帳號戶名 (P欄)</span>' +
-            '<label class="inline-flex items-center gap-1 text-[11px] font-normal text-blue-700 cursor-pointer">' +
-              '<input type="checkbox" class="py-sync-accname rounded" ' + (!initAccName || initAccName === initPayeeName ? 'checked' : '') + ' />同受款人' +
-            '</label>' +
+            '<span class="text-[11px] font-medium text-emerald-700">🔒 同受款人（自動帶入）</span>' +
           '</label>' +
-          '<input type="text" class="form-input py-accname" value="' + esc(initAccName || initPayeeName) + '" placeholder="匯款戶名" />' +
+          '<input type="text" class="form-input py-accname bg-slate-100 text-slate-600 cursor-not-allowed" value="' + esc(initPayeeName) + '" readonly tabindex="-1" placeholder="自動帶入受款人名稱" />' +
         '</div>' +
 
         '<div class="md:col-span-4">' +
@@ -1318,6 +1495,7 @@
     const detailBox = card.querySelector('.py-detail-fields');
     const reqStars = card.querySelectorAll('.py-req-star');
 
+    const accNameInput = card.querySelector('.py-accname');
     if (profileVal === POST_OFFICE_PAYEE) {
       badge.textContent = '📮 同仁郵局代墊';
       badge.className = 'py-mode-badge px-2 py-0.5 text-xs rounded-full font-semibold bg-emerald-100 text-emerald-800';
@@ -1346,6 +1524,7 @@
       detailBox.classList.remove('hidden');
       reqStars.forEach(function (s) { s.classList.remove('hidden'); });
     }
+    if (accNameInput) accNameInput.value = nameInput.value.trim();
   }
 
   function bindPayeeCardEvents(card) {
@@ -1354,7 +1533,6 @@
     const nameInput = card.querySelector('.py-name');
     const amtInput = card.querySelector('.py-amount');
     const accNameInput = card.querySelector('.py-accname');
-    const syncCb = card.querySelector('.py-sync-accname');
     const accNoInput = card.querySelector('.py-accno');
     const taxIdInput = card.querySelector('.py-taxid');
     const taxHint = card.querySelector('.py-taxid-hint');
@@ -1370,23 +1548,17 @@
     // 金額即時加總
     amtInput.addEventListener('input', updateFormHintsAndTotals);
 
-    // 受款人名稱同步戶名 & 郵局自動加代墊
+    // 受款人名稱必定同步帳號戶名 & 郵局自動加代墊
     nameInput.addEventListener('input', function () {
-      if (syncCb.checked) {
-        accNameInput.value = nameInput.value.trim();
-      }
+      accNameInput.value = nameInput.value.trim();
     });
     nameInput.addEventListener('blur', function () {
       const pVal = profileInput.value.trim();
       const nVal = nameInput.value.trim();
       if (pVal === POST_OFFICE_PAYEE && nVal && nVal.slice(-2) !== '代墊') {
         nameInput.value = nVal + '代墊';
-        if (syncCb.checked) accNameInput.value = nameInput.value;
       }
-    });
-
-    syncCb.addEventListener('change', function () {
-      if (syncCb.checked) accNameInput.value = nameInput.value.trim();
+      accNameInput.value = nameInput.value.trim();
     });
 
     // 銀行帳號自動去除破折號與空白
@@ -1432,7 +1604,7 @@
     card.querySelectorAll('.staff-advance-chip').forEach(function (chip) {
       chip.onclick = function () {
         nameInput.value = chip.getAttribute('data-name');
-        if (syncCb.checked) accNameInput.value = nameInput.value;
+        accNameInput.value = nameInput.value.trim();
       };
     });
 
@@ -1478,7 +1650,7 @@
 
           if (chosen !== POST_OFFICE_PAYEE && chosen !== '否') {
             nameInput.value = chosen;
-            if (syncCb.checked) accNameInput.value = chosen;
+            accNameInput.value = chosen;
           } else if (chosen === '否' && oldVal === POST_OFFICE_PAYEE && nameInput.value.endsWith('代墊')) {
             nameInput.value = nameInput.value.slice(0, -2);
           }
@@ -1633,7 +1805,10 @@
       const payeeEmail = c.querySelector('.py-email').value.trim();
       const address = c.querySelector('.py-address').value.trim();
       const bankBranch = c.querySelector('.py-bank').value.trim();
-      const accountName = c.querySelector('.py-accname').value.trim() || payeeName;
+      // 帳號戶名必定與受款人名稱相同
+      const accountName = (hasProfile === POST_OFFICE_PAYEE && !payeeName.endsWith('代墊'))
+        ? (payeeName + '代墊')
+        : payeeName;
       const accountNo = c.querySelector('.py-accno').value.replace(/[\s\-]/g, '').trim();
 
       if (!payeeName) {
@@ -1701,6 +1876,86 @@
         originalVoucherCode: state.editingOriginalCode,
         sheetRow: state.editingFallbackRow
       };
+
+      // 體驗帳號：全程於瀏覽器本機模擬新增／修改，絕不寫入試算表
+      if (isTrialUser()) {
+        if (!state.trialBaseline) captureTrialBaseline();
+        const vt = state.voucherTypeMap[baseCode] || {};
+        const pfx = vt.prefix || '';
+        const fullPurpose = (pfx && summary.indexOf(pfx) !== 0) ? (pfx + summary) : summary;
+        const totalAmt = payeesPayload.reduce(function (acc, p) { return acc + (Number(p.amount) || 0); }, 0);
+        const todayStr = todayIso();
+        const todayM = todayStr.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        const dispDate = todayM ? (Number(todayM[2]) + '/' + Number(todayM[3])) : todayStr;
+
+        let targetCode = '';
+        if (action === 'updateVoucher') {
+          const idx = state.vouchers.findIndex(function (v) { return v.voucherCode === reqPayload.originalVoucherCode; });
+          if (idx === -1) {
+            showToast('找不到該筆簽付資料（可能已在模擬中刪除）', 'error');
+            return;
+          }
+          if (state.vouchers[idx].isApproved) {
+            showToast('此筆簽付單已完成審核鎖定為唯讀，不可修改！', 'error');
+            return;
+          }
+          const origCode = state.vouchers[idx].voucherCode;
+          targetCode = (origCode && origCode.indexOf(baseCode) === 0)
+            ? origCode
+            : trialAllocateNextCode(baseCode, origCode);
+
+          const updatedV = Object.assign({}, state.vouchers[idx], {
+            groupKey: targetCode,
+            voucherCode: targetCode,
+            baseCode: baseCode,
+            code3: vt.short3 || baseCode.slice(-3),
+            category: vt.category || '',
+            prefix: pfx,
+            summary: summary,
+            fullPurpose: fullPurpose,
+            source: source,
+            method: method,
+            creator: creator,
+            totalAmount: totalAmt,
+            payees: payeesPayload.map(function (p) { return Object.assign({ sheetRow: -1, serialNo: '' }, p); })
+          });
+          state.vouchers[idx] = updatedV;
+        } else {
+          targetCode = trialAllocateNextCode(baseCode, null);
+          const newV = {
+            groupKey: targetCode,
+            voucherCode: targetCode,
+            baseCode: baseCode,
+            code3: vt.short3 || baseCode.slice(-3),
+            category: vt.category || '',
+            prefix: pfx,
+            summary: summary,
+            fullPurpose: fullPurpose,
+            source: source,
+            method: method,
+            creator: creator,
+            createDate: todayStr,
+            createDateDisplay: dispDate,
+            sendDate: '',
+            sendDateDisplay: '',
+            sendDateRoc: '',
+            isApproved: false,
+            month: '',
+            totalAmount: totalAmt,
+            purchaseDetails: null,
+            sheetRows: [-1],
+            payees: payeesPayload.map(function (p) { return Object.assign({ sheetRow: -1, serialNo: '' }, p); })
+          };
+          state.vouchers.unshift(newV);
+        }
+
+        trialRecomputeClientState();
+        showToast('🧪 [體驗模式] 已模擬' + (action === 'updateVoucher' ? '修改' : '新增') + '簽付單（' + targetCode + '），僅於目前畫面試算，未寫入試算表！', 'success');
+        resetFormToCreate({ creator: creator, source: source, method: method });
+        const createdVoucher = state.vouchers.find(function (v) { return v.voucherCode === targetCode; });
+        if (createdVoucher) openDetailModal(createdVoucher, true);
+        return;
+      }
 
       const res = await callGasApi(action, reqPayload);
       if (!res || !res.success) {
@@ -1872,8 +2127,18 @@
       showToast('已審核鎖定之簽付單不可刪除！', 'error');
       return;
     }
-    const msg = '確定要刪除待審核簽付單「' + (voucher.voucherCode || '') + '」（摘要：' + voucher.summary + '，總額 $' + fmtMoney(voucher.totalAmount) + '）嗎？\n此動作會從試算表移除該筆待審核列。';
+    const trialPrefix = isTrialUser() ? '🧪 [體驗模式] 僅從目前瀏覽器畫面移除，不會異動真實試算表：\n\n' : '';
+    const msg = trialPrefix + '確定要刪除待審核簽付單「' + (voucher.voucherCode || '') + '」（摘要：' + voucher.summary + '，總額 $' + fmtMoney(voucher.totalAmount) + '）嗎？\n此動作會' + (isTrialUser() ? '從模擬清單移除該筆資料。' : '從試算表移除該筆待審核列。');
     if (!confirm(msg)) return;
+
+    if (isTrialUser()) {
+      if (!state.trialBaseline) captureTrialBaseline();
+      state.vouchers = state.vouchers.filter(function (v) { return v.groupKey !== voucher.groupKey; });
+      trialRecomputeClientState();
+      showToast('🧪 [體驗模式] 已模擬刪除簽付單（' + (voucher.voucherCode || '') + '），未異動真實試算表。', 'success');
+      closeModal('detailModal');
+      return;
+    }
 
     const modalDelBtn = document.getElementById('modalDeleteBtn');
     if (modalDelBtn) {
@@ -1942,7 +2207,7 @@
     updateApproveDatePreview();
     const pendingList = state.vouchers.filter(function (v) { return !v.isApproved; });
     const tbody = document.getElementById('approvalTbody');
-    const canApprove = isReviewer();
+    const canApprove = isReviewer() || isTrialUser();
 
     // 清除不存在的選取項目
     const validKeys = {};
@@ -2017,7 +2282,7 @@
   }
 
   async function executeApproveVouchers(groupKeys) {
-    if (!isReviewer()) {
+    if (!isReviewer() && !isTrialUser()) {
       showToast('僅審核者或管理員可執行核准押日！', 'error');
       return;
     }
@@ -2028,10 +2293,37 @@
     }
     if (!groupKeys || groupKeys.length === 0) return;
 
+    const trialMode = isTrialUser();
     const confirmMsg =
+      (trialMode ? '🧪 [體驗模式] 此操作僅於目前瀏覽器模擬鎖定與月實支試算，絕不會寫入試算表。\n\n' : '') +
       '確定要核准這 ' + groupKeys.length + ' 張簽付單，並押上送出動支單日期「' + sendDate + '（' + isoToRoc(sendDate) + '）」嗎？\n\n' +
       '⚠️ 核准後案件將正式鎖定為唯讀（僅可搜尋檢視，不可再修改或刪除），並立即計入經費統計表當月實支。';
     if (!confirm(confirmMsg)) return;
+
+    if (trialMode) {
+      if (!state.trialBaseline) captureTrialBaseline();
+      const targetSet = {};
+      groupKeys.forEach(function (k) { targetSet[k] = true; });
+      const dm = sendDate.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const sendDisp = dm ? (Number(dm[2]) + '/' + Number(dm[3])) : sendDate;
+      const sendMonth = dm ? String(Number(dm[2])) : '';
+      const sendRoc = isoToRoc(sendDate);
+      let hit = 0;
+      state.vouchers.forEach(function (v) {
+        if (!v.isApproved && (targetSet[v.groupKey] || (v.voucherCode && targetSet[v.voucherCode]))) {
+          v.isApproved = true;
+          v.sendDate = sendDate;
+          v.sendDateDisplay = sendDisp;
+          v.sendDateRoc = sendRoc;
+          v.month = sendMonth;
+          hit++;
+        }
+      });
+      state.selectedPendingSet = {};
+      trialRecomputeClientState();
+      showToast('🧪 [體驗模式] 已模擬核准 ' + hit + ' 張動支單並鎖定為唯讀（未寫入試算表）！', 'success');
+      return;
+    }
 
     if (state.isBusy) return;
     setActionOverlay(
