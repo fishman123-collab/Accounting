@@ -115,33 +115,62 @@
       display: flex;
     }
 
-    /* A4 動支單列印專用樣式 */
+    /* A4 動支單列印專用樣式（100% 對齊ar415標準動支單滿版 A4 格式） */
     .voucher-print-sheet {
-      font-family: 'DFKai-SB', 'BiauKai', '标楷体', 'Noto Sans TC', serif;
+      font-family: 'DFKai-SB', 'BiauKai', 'KaiTi', '標楷體', 'Noto Serif TC', serif;
       color: #000;
-      background: #fff;
+      background: transparent;
     }
-    .voucher-print-table {
+    .a4-print-page {
+      width: 190mm;
+      min-height: 276mm;
+      background: #fff;
+      margin: 0 auto 16px auto;
+      padding: 0;
+      box-shadow: 0 2px 12px rgba(0, 0, 0, 0.14);
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      box-sizing: border-box;
+      color: #000;
+    }
+    .a4-print-page.a4-fixed-page {
+      height: 276mm;
+    }
+    .vp-table {
       width: 100%;
       border-collapse: collapse;
       table-layout: fixed;
     }
-    .voucher-print-table td, .voucher-print-table th {
+    .vp-table td, .vp-table th {
       border: 1px solid #000;
-      padding: 5px 7px;
-      font-size: 13px;
-      line-height: 1.35;
+      padding: 1mm 1.5mm;
+      font-size: 10pt;
+      line-height: 1.25;
       vertical-align: middle;
       word-break: break-word;
+      box-sizing: border-box;
+    }
+    .vp-box-outer {
+      border: 1.5px solid #000;
+    }
+    .vp-table-outer {
+      border: 1.5px solid #000;
     }
 
     @media print {
       @page {
         size: A4 portrait;
-        margin: 10mm;
+        margin: 9mm 10mm 8mm 10mm;
       }
-      body {
+      html, body {
         background: #fff !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        width: auto !important;
+        height: auto !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
       }
       #authView, #appView, #detailModal, #settingsModal, #toastContainer, .no-print {
         display: none !important;
@@ -151,12 +180,17 @@
         display: block !important;
         background: transparent !important;
         padding: 0 !important;
+        margin: 0 !important;
         backdrop-filter: none !important;
+        width: 100% !important;
+        height: auto !important;
       }
       #printModalCard {
         box-shadow: none !important;
         border: none !important;
-        max-width: 100% !important;
+        border-radius: 0 !important;
+        width: 100% !important;
+        max-width: none !important;
         max-height: none !important;
         overflow: visible !important;
         padding: 0 !important;
@@ -164,9 +198,31 @@
       }
       #printAreaContainer {
         padding: 0 !important;
+        margin: 0 !important;
+        overflow: visible !important;
+        background: #fff !important;
       }
-      .page-break-before {
-        page-break-before: always;
+      #printSheetPaper {
+        width: 100% !important;
+        max-width: none !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        box-shadow: none !important;
+      }
+      .a4-print-page {
+        width: 100% !important;
+        margin: 0 !important;
+        box-shadow: none !important;
+        page-break-after: always;
+        break-after: page;
+      }
+      .a4-print-page.a4-fixed-page {
+        height: 276mm !important;
+        min-height: 276mm !important;
+      }
+      .a4-print-page:last-child {
+        page-break-after: auto;
+        break-after: auto;
       }
     }
   </style>
@@ -705,18 +761,18 @@
   <!-- Modal B：🖨️ 動支單列印預覽與試算表個人動支單連動 (#printModal) -->
   <!-- ===================================================================== -->
   <div id="printModal" class="modal-backdrop">
-    <div id="printModalCard" class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+    <div id="printModalCard" class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden">
       <!-- 控制列 (列印時隱藏) -->
-      <div class="no-print px-6 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+      <div class="no-print px-6 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 class="text-lg font-bold text-slate-800">🖨️ 經費動支單預覽與試算表連動</h3>
-          <p class="text-xs text-slate-500">可直接列印 A4 動支單（含多受款人自動附表），或一鍵將簽證號帶入您的試算表「動支單」分頁</p>
+          <h3 class="text-lg font-bold text-slate-800">🖨️ 採購(費用動支)申請單預覽與列印</h3>
+          <p class="text-xs text-slate-500">已採標準報表 ar415 滿版 A4 排版；可於下方鍵入採購品名明細（超過 7 項自動產生第 2 頁明細清單）</p>
         </div>
         <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="printModal">&times;</button>
       </div>
 
       <!-- 試算表同步工具列 (列印時隱藏) -->
-      <div class="no-print px-6 py-3 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-3">
+      <div class="no-print px-6 py-2.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-3">
         <div class="flex flex-wrap items-center gap-2">
           <label for="syncTargetSheetSelect" class="text-xs font-bold text-blue-900">帶入試算表分頁：</label>
           <select id="syncTargetSheetSelect" class="form-select !w-auto !py-1 text-xs font-semibold"></select>
@@ -727,14 +783,68 @@
             開啟該動支單分頁列印 ↗
           </a>
         </div>
-        <button type="button" id="triggerBrowserPrintBtn" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-sm">
-          🖨️ 直接列印 A4 動支單
-        </button>
+        <div class="flex items-center gap-2">
+          <button type="button" id="togglePurchaseEditorBtn" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold">
+            📝 收合/展開採購明細輸入
+          </button>
+          <button type="button" id="triggerBrowserPrintBtn" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-sm">
+            🖨️ 直接列印 / 另存 A4 PDF
+          </button>
+        </div>
+      </div>
+
+      <!-- 採購明細與補充欄位編輯區 (列印時隱藏) -->
+      <div id="purchaseEditorPanel" class="no-print px-6 py-3 bg-amber-50/60 border-b border-amber-200 max-h-[34vh] overflow-y-auto space-y-2.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="font-bold text-slate-800">📦 採購品名明細輸入</span>
+            <span id="purchaseItemsStatusBadge" class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold">0 項（第 1 頁上限 7 項）</span>
+            <span id="purchaseItemsSumBadge" class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-semibold">明細合計：$0</span>
+          </div>
+          <div class="flex flex-wrap items-center gap-1.5">
+            <button type="button" id="quickFillItemFromSummaryBtn" class="px-2.5 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold">
+              ✨ 以摘要帶入 1 筆
+            </button>
+            <button type="button" id="addPurchaseItemBtn" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+              ＋ 新增品項
+            </button>
+            <button type="button" id="savePurchaseDetailsBtn" class="px-3 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm">
+              💾 儲存明細至試算表
+            </button>
+          </div>
+        </div>
+
+        <div class="overflow-x-auto bg-white rounded-lg border border-slate-200">
+          <table class="min-w-full text-xs">
+            <thead>
+              <tr class="bg-slate-100 text-slate-600 border-b border-slate-200 text-left">
+                <th class="py-1.5 px-2 w-8 text-center">#</th>
+                <th class="py-1.5 px-2 min-w-[140px]">採購品名</th>
+                <th class="py-1.5 px-2 min-w-[90px]">規格(樣式)</th>
+                <th class="py-1.5 px-2 w-20">數量</th>
+                <th class="py-1.5 px-2 w-16">單位</th>
+                <th class="py-1.5 px-2 w-24">單價</th>
+                <th class="py-1.5 px-2 w-24">總額</th>
+                <th class="py-1.5 px-2 min-w-[80px]">備註</th>
+                <th class="py-1.5 px-2 w-10 text-center">刪</th>
+              </tr>
+            </thead>
+            <tbody id="purchaseItemsEditorTbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
+
+        <!-- 選填表單補充欄位 -->
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
+          <input type="text" id="pd_reason" class="form-input !py-1 text-xs" placeholder="事由（選填，預設空白）" />
+          <input type="text" id="pd_evalDate" class="form-input !py-1 text-xs" placeholder="估辦日期（選填）" />
+          <input type="text" id="pd_deliveryDate" class="form-input !py-1 text-xs" placeholder="交貨日期（選填）" />
+          <input type="text" id="pd_deliveryPlace" class="form-input !py-1 text-xs" placeholder="交貨地點（選填）" />
+        </div>
       </div>
 
       <!-- A4 列印版面預覽區 -->
-      <div id="printAreaContainer" class="p-6 overflow-y-auto bg-slate-100">
-        <div id="printSheetPaper" class="voucher-print-sheet max-w-[190mm] mx-auto bg-white p-6 shadow-sm"></div>
+      <div id="printAreaContainer" class="p-4 sm:p-6 overflow-y-auto bg-slate-200/80 flex-1">
+        <div id="printSheetPaper" class="voucher-print-sheet"></div>
       </div>
     </div>
   </div>

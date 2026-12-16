@@ -100,7 +100,8 @@
     recordsPage: 1,
     recordsPageSize: 25,
     selectedPendingSet: {},
-    currentPrintVoucher: null
+    currentPrintVoucher: null,
+    currentPrintDetails: { items: [], reason: '', evalDate: '', deliveryDate: '', deliveryPlace: '' }
   };
 
   // =========================================================================
@@ -139,6 +140,14 @@
     const m = String(iso).match(/^(\d{4})-(\d{2})-(\d{2})$/);
     if (!m) return iso;
     return (Number(m[1]) - 1911) + '年' + m[2] + '月' + m[3] + '日';
+  }
+
+  function todayRocSlash() {
+    const d = new Date();
+    const rocY = d.getFullYear() - 1911;
+    const m = ('0' + (d.getMonth() + 1)).slice(-2);
+    const day = ('0' + d.getDate()).slice(-2);
+    return rocY + '/' + m + '/' + day;
   }
 
   function showToast(msg, type) {
@@ -2125,9 +2134,474 @@
     return state.printSheets[0].title;
   }
 
+  function renderPurchaseItemsEditor() {
+    const v = state.currentPrintVoucher;
+    const pd = state.currentPrintDetails;
+    const items = pd.items || [];
+    const tbody = document.getElementById('purchaseItemsEditorTbody');
+
+    if (items.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="9" class="py-3 text-center text-slate-400">尚未鍵入採購品名明細（若需填寫請點右上方「＋ 新增品項」或「✨ 以摘要帶入 1 筆」）</td></tr>';
+    } else {
+      tbody.innerHTML = items.map(function (it, idx) {
+        return '<tr data-idx="' + idx + '">' +
+          '<td class="py-1 px-2 text-center font-mono text-slate-500">' + (idx + 1) + '</td>' +
+          '<td class="py-1 px-1"><input type="text" class="pd-item-field form-input !py-1 !px-1.5 text-xs" data-field="name" value="' + esc(it.name) + '" placeholder="品名" /></td>' +
+          '<td class="py-1 px-1"><input type="text" class="pd-item-field form-input !py-1 !px-1.5 text-xs" data-field="spec" value="' + esc(it.spec) + '" placeholder="規格" /></td>' +
+          '<td class="py-1 px-1"><input type="text" class="pd-item-field form-input !py-1 !px-1.5 text-xs text-right font-mono" data-field="qty" value="' + esc(it.qty) + '" placeholder="數量" /></td>' +
+          '<td class="py-1 px-1"><input type="text" class="pd-item-field form-input !py-1 !px-1.5 text-xs text-center" data-field="unit" value="' + esc(it.unit) + '" placeholder="單位" /></td>' +
+          '<td class="py-1 px-1"><input type="text" class="pd-item-field form-input !py-1 !px-1.5 text-xs text-right font-mono" data-field="unitPrice" value="' + esc(it.unitPrice) + '" placeholder="單價" /></td>' +
+          '<td class="py-1 px-1"><input type="text" class="pd-item-field form-input !py-1 !px-1.5 text-xs text-right font-mono font-semibold" data-field="totalPrice" value="' + esc(it.totalPrice) + '" placeholder="總額" /></td>' +
+          '<td class="py-1 px-1"><input type="text" class="pd-item-field form-input !py-1 !px-1.5 text-xs" data-field="note" value="' + esc(it.note) + '" placeholder="備註" /></td>' +
+          '<td class="py-1 px-1 text-center"><button type="button" class="pd-del-item text-red-600 hover:text-red-800 font-bold px-1.5 py-0.5 rounded hover:bg-red-50" data-idx="' + idx + '">✕</button></td>' +
+        '</tr>';
+      }).join('');
+    }
+
+    updatePurchaseEditorBadges(v);
+  }
+
+  function updatePurchaseEditorBadges(voucher) {
+    const pd = state.currentPrintDetails;
+    const items = pd.items || [];
+    const statusBadge = document.getElementById('purchaseItemsStatusBadge');
+    const sumBadge = document.getElementById('purchaseItemsSumBadge');
+
+    if (items.length > 7) {
+      statusBadge.textContent = items.length + ' 項（已超過 7 項上限，自動於第 2 頁建立採購明細清單）';
+      statusBadge.className = 'px-2 py-0.5 rounded-full bg-indigo-100 text-indigo-800 font-bold';
+    } else {
+      statusBadge.textContent = items.length + ' 項（第 1 頁上限 7 項）';
+      statusBadge.className = 'px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold';
+    }
+
+    let sum = 0;
+    items.forEach(function (it) {
+      const n = Number(String(it.totalPrice || '').replace(/,/g, '').trim());
+      if (!isNaN(n)) sum += n;
+    });
+    const vTotal = voucher ? Number(voucher.totalAmount || 0) : 0;
+    if (items.length > 0 && vTotal > 0 && Math.abs(sum - vTotal) > 0.001) {
+      sumBadge.textContent = '明細合計：$' + fmtMoney(sum) + '（與動支單總額 $' + fmtMoney(vTotal) + ' 不符）';
+      sumBadge.className = 'px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold';
+    } else {
+      sumBadge.textContent = '明細合計：$' + fmtMoney(sum);
+      sumBadge.className = 'px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-semibold';
+    }
+  }
+
+  function renderPrintPaper() {
+    const voucher = state.currentPrintVoucher;
+    if (!voucher) return;
+    const pd = state.currentPrintDetails;
+    const items = (pd.items || []).filter(function (it) {
+      return it.name || it.spec || it.qty || it.unit || it.unitPrice || it.totalPrice || it.note;
+    });
+
+    const rocDate = voucher.sendDateRoc || (voucher.sendDate ? isoToRoc(voucher.sendDate) : '');
+    const printDateSlash = todayRocSlash();
+    const isSingle = voucher.payees.length === 1;
+    const py0 = voucher.payees[0] || {};
+    const singlePayeeDisplay = (py0.accountName && py0.accountName.trim()) ? py0.accountName.trim() : (py0.payeeName || '');
+    const payMethodCell = isSingle ? '電匯(e企)' : '';
+    const payeeCell = isSingle ? singlePayeeDisplay : '詳受款人清單';
+    const bankCell = isSingle ? (py0.bankBranch || '') : '';
+    const accCell = isSingle ? (py0.accountNo || '') : '';
+
+    const hasOverItems = items.length > 7;
+    let itemsSum = 0;
+    let hasNumericTotal = false;
+    items.forEach(function (it) {
+      const n = Number(String(it.totalPrice || '').replace(/,/g, '').trim());
+      if (String(it.totalPrice || '').trim() !== '' && !isNaN(n)) {
+        itemsSum += n;
+        hasNumericTotal = true;
+      }
+    });
+    const tableTotalStr = hasNumericTotal ? fmtMoney(itemsSum) : fmtMoney(voucher.totalAmount);
+
+    // 建立第 1 頁固定 7 列採購品名明細列（完全維持附檔 PDF 的 7 列表格高度與垂直格線）
+    let page1ItemRowsHtml = '';
+    for (let r = 0; r < 7; r++) {
+      if (hasOverItems) {
+        if (r === 0) {
+          page1ItemRowsHtml +=
+            '<tr style="height:7.5mm">' +
+              '<td style="font-size:9.5pt;font-weight:700">詳採購品名明細清單</td>' +
+              '<td style="font-size:9pt">見第 2 頁</td>' +
+              '<td style="text-align:center;font-size:9.5pt">' + items.length + '</td>' +
+              '<td style="text-align:center;font-size:9.5pt">項</td>' +
+              '<td></td>' +
+              '<td style="text-align:right;font-size:9.5pt">' + esc(tableTotalStr) + '</td>' +
+              '<td></td><td></td><td></td>' +
+            '</tr>';
+        } else {
+          page1ItemRowsHtml += '<tr style="height:7.5mm"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>';
+        }
+      } else {
+        const it = items[r];
+        if (it) {
+          const qtyDisp = it.qty !== '' ? esc(it.qty) : '';
+          const upNum = Number(String(it.unitPrice || '').replace(/,/g, '').trim());
+          const upDisp = (String(it.unitPrice || '').trim() !== '' && !isNaN(upNum)) ? fmtMoney(upNum) : esc(it.unitPrice);
+          const tpNum = Number(String(it.totalPrice || '').replace(/,/g, '').trim());
+          const tpDisp = (String(it.totalPrice || '').trim() !== '' && !isNaN(tpNum)) ? fmtMoney(tpNum) : esc(it.totalPrice);
+          page1ItemRowsHtml +=
+            '<tr style="height:7.5mm">' +
+              '<td style="font-size:9.5pt">' + esc(it.name) + '</td>' +
+              '<td style="font-size:9pt">' + esc(it.spec) + '</td>' +
+              '<td style="text-align:right;font-size:9.5pt">' + qtyDisp + '</td>' +
+              '<td style="text-align:center;font-size:9.5pt">' + esc(it.unit) + '</td>' +
+              '<td style="text-align:right;font-size:9.5pt">' + upDisp + '</td>' +
+              '<td style="text-align:right;font-size:9.5pt">' + tpDisp + '</td>' +
+              '<td></td>' +
+              '<td></td>' +
+              '<td style="font-size:9pt">' + esc(it.note) + '</td>' +
+            '</tr>';
+        } else {
+          page1ItemRowsHtml += '<tr style="height:7.5mm"><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td><td></td></tr>';
+        }
+      }
+    }
+
+    const page1Html =
+      '<div class="a4-print-page a4-fixed-page">' +
+        '<div>' +
+          '<!-- 頁首區 (無框線，比照 ar415 PDF) -->' +
+          '<div style="position:relative;padding-top:1mm;margin-bottom:1.5mm">' +
+            '<div style="display:flex;justify-content:flex-end;font-size:10.5pt;line-height:1.45">' +
+              '<div style="width:66mm">' +
+                '<div>日　期：<span style="margin-left:2mm">' + esc(rocDate) + '</span></div>' +
+                '<div>簽證號：<span style="margin-left:2mm">' + esc(voucher.voucherCode) + '</span></div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="text-align:center;font-size:15pt;margin-top:-6mm;letter-spacing:1.5px">臺南市立圖書館</div>' +
+            '<div style="text-align:center;font-size:18pt;font-weight:700;margin-top:1mm;letter-spacing:0.5px">採購(費用動支)_申請單暨黏貼憑證用紙</div>' +
+          '</div>' +
+
+          '<!-- 區塊 1：憑證編號 / 預算科目 / 金額 / 用途說明 -->' +
+          '<table class="vp-table vp-table-outer">' +
+            '<colgroup>' +
+              '<col style="width:15%" />' +
+              '<col style="width:31.5%" />' +
+              '<col style="width:22%" />' +
+              '<col style="width:31.5%" />' +
+            '</colgroup>' +
+            '<tr style="height:7.5mm">' +
+              '<td style="text-align:center;font-size:11.5pt">憑證編號</td>' +
+              '<td style="text-align:center;font-size:11.5pt">預算科目</td>' +
+              '<td style="text-align:center;font-size:11.5pt">金額</td>' +
+              '<td style="text-align:center;font-size:11.5pt">用途說明</td>' +
+            '</tr>' +
+            '<tr style="height:28mm">' +
+              '<td></td>' +
+              '<td style="vertical-align:middle;padding:1.5mm 2mm;font-size:10.5pt;line-height:1.5">' +
+                '<div style="display:flex"><span style="width:21mm;flex-shrink:0">業務計畫:</span><span>文化業務</span></div>' +
+                '<div style="display:flex;margin-top:2mm"><span style="width:21mm;flex-shrink:0">工作計畫:</span><span>圖書館業務</span></div>' +
+                '<div style="display:flex;margin-top:2mm"><span style="width:21mm;flex-shrink:0">用途別:</span><span>' + esc(voucher.category) + '</span></div>' +
+              '</td>' +
+              '<td style="text-align:center;vertical-align:middle;font-size:11.5pt">' + fmtMoney(voucher.totalAmount) + '</td>' +
+              '<td style="vertical-align:middle;padding:1.5mm 2mm;font-size:10.5pt;line-height:1.35">' + esc(voucher.fullPurpose) + '</td>' +
+            '</tr>' +
+          '</table>' +
+
+          '<div style="font-size:10pt;line-height:1.3;margin:0.8mm 0">預算科目代碼:115-1-0253261100</div>' +
+
+          '<!-- 區塊 2：經(承)辦單位 / 保管(驗收證明) / 主(會)計單位 / 機關長官 -->' +
+          '<table class="vp-table vp-table-outer">' +
+            '<colgroup>' +
+              '<col style="width:25%" />' +
+              '<col style="width:25%" />' +
+              '<col style="width:25%" />' +
+              '<col style="width:25%" />' +
+            '</colgroup>' +
+            '<tr style="height:7.5mm">' +
+              '<td style="text-align:center;font-size:11.5pt">經(承)辦單位</td>' +
+              '<td style="text-align:center;font-size:11.5pt">保管</td>' +
+              '<td style="text-align:center;font-size:11.5pt">主(會)計單位</td>' +
+              '<td style="text-align:center;font-size:11.5pt">機關長官</td>' +
+            '</tr>' +
+            '<tr style="height:17mm">' +
+              '<td rowspan="3"></td>' +
+              '<td></td>' +
+              '<td rowspan="3"></td>' +
+              '<td rowspan="3"></td>' +
+            '</tr>' +
+            '<tr style="height:7mm">' +
+              '<td style="text-align:center;font-size:11pt">驗收(證明)</td>' +
+            '</tr>' +
+            '<tr style="height:14mm">' +
+              '<td></td>' +
+            '</tr>' +
+          '</table>' +
+
+          '<!-- 粘貼線 -->' +
+          '<div style="text-align:center;font-size:10pt;margin:2.2mm 0 1mm 0;letter-spacing:0.4px">' +
+            '------------------------------憑-----證-----粘-----貼-----線------------------------------' +
+          '</div>' +
+
+          '<!-- 區塊 3：採購 / 估價（7列品名明細＋合計＋交貨/受款人＋請購核章） -->' +
+          '<div class="vp-box-outer">' +
+            '<table class="vp-table" style="border-style:hidden">' +
+              '<colgroup><col style="width:10%" /><col style="width:19%" /><col style="width:11%" /><col style="width:24%" /><col style="width:12%" /><col style="width:24%" /></colgroup>' +
+              '<tr style="height:7mm">' +
+                '<td colspan="4" style="text-align:center;font-size:11.5pt">採購</td>' +
+                '<td colspan="2" style="text-align:center;font-size:11.5pt">估價</td>' +
+              '</tr>' +
+              '<tr style="height:7mm">' +
+                '<td style="text-align:center;font-size:10pt">採購單位</td>' +
+                '<td style="text-align:center;font-size:10pt">臺南市立圖書館</td>' +
+                '<td style="text-align:center;font-size:10pt">申請日期</td>' +
+                '<td style="text-align:center;font-size:10pt">' + esc(rocDate) + '</td>' +
+                '<td style="text-align:center;font-size:10pt">估辦日期</td>' +
+                '<td style="text-align:center;font-size:10pt">' + esc(pd.evalDate || '') + '</td>' +
+              '</tr>' +
+            '</table>' +
+
+            '<table class="vp-table" style="border-style:hidden;border-top:1px solid #000">' +
+              '<colgroup>' +
+                '<col style="width:15%" />' +
+                '<col style="width:11%" />' +
+                '<col style="width:10%" />' +
+                '<col style="width:10%" />' +
+                '<col style="width:9%" />' +
+                '<col style="width:9%" />' +
+                '<col style="width:11%" />' +
+                '<col style="width:11%" />' +
+                '<col style="width:14%" />' +
+              '</colgroup>' +
+              '<tr style="height:6mm">' +
+                '<td rowspan="2" style="text-align:center;font-size:10pt">採購品名</td>' +
+                '<td rowspan="2" style="text-align:center;font-size:10pt">規格(樣式)</td>' +
+                '<td rowspan="2" style="text-align:center;font-size:10pt">數量</td>' +
+                '<td rowspan="2" style="text-align:center;font-size:10pt">單位</td>' +
+                '<td colspan="2" style="text-align:center;font-size:10pt">預估金額</td>' +
+                '<td rowspan="2" style="text-align:center;font-size:9.5pt;line-height:1.15">最低金額<br/>單價</td>' +
+                '<td rowspan="2" style="text-align:center;font-size:10pt">總價</td>' +
+                '<td rowspan="2" style="text-align:center;font-size:10pt">備註</td>' +
+              '</tr>' +
+              '<tr style="height:6mm">' +
+                '<td style="text-align:center;font-size:10pt">單價</td>' +
+                '<td style="text-align:center;font-size:10pt">總額</td>' +
+              '</tr>' +
+              page1ItemRowsHtml +
+              '<tr style="height:7mm">' +
+                '<td style="text-align:center;font-size:10pt">合計</td>' +
+                '<td></td><td></td><td></td><td></td>' +
+                '<td style="text-align:right;font-size:10pt">' + esc(tableTotalStr) + '</td>' +
+                '<td></td><td></td><td></td>' +
+              '</tr>' +
+            '</table>' +
+
+            '<table class="vp-table" style="border-style:hidden;border-top:1.5px solid #000">' +
+              '<colgroup><col style="width:11%" /><col style="width:15%" /><col style="width:11%" /><col style="width:20%" /><col style="width:10%" /><col style="width:33%" /></colgroup>' +
+              '<tr style="height:7mm">' +
+                '<td style="text-align:center;font-size:10pt">交貨日期</td>' +
+                '<td style="font-size:9.5pt">' + esc(pd.deliveryDate || '') + '</td>' +
+                '<td style="text-align:center;font-size:10pt">交貨地點</td>' +
+                '<td style="font-size:9.5pt">' + esc(pd.deliveryPlace || '') + '</td>' +
+                '<td style="text-align:center;font-size:10pt">支付方式</td>' +
+                '<td style="font-size:10pt">' + esc(payMethodCell) + '</td>' +
+              '</tr>' +
+            '</table>' +
+
+            '<table class="vp-table" style="border-style:hidden;border-top:1px solid #000">' +
+              '<colgroup><col style="width:11%" /><col style="width:28%" /><col style="width:11%" /><col style="width:20%" /><col style="width:8%" /><col style="width:22%" /></colgroup>' +
+              '<tr style="height:7.5mm">' +
+                '<td style="text-align:center;font-size:10pt">受款人</td>' +
+                '<td style="font-size:9.5pt">' + esc(payeeCell) + '</td>' +
+                '<td style="text-align:center;font-size:10pt">金融機構</td>' +
+                '<td style="font-size:8.5pt">' + esc(bankCell) + '</td>' +
+                '<td style="text-align:center;font-size:10pt">帳號</td>' +
+                '<td style="font-size:9.5pt">' + esc(accCell) + '</td>' +
+              '</tr>' +
+            '</table>' +
+
+            '<table class="vp-table" style="border-style:hidden;border-top:1px solid #000">' +
+              '<colgroup><col style="width:12.5%" /><col style="width:12.5%" /><col style="width:25%" /><col style="width:25%" /><col style="width:25%" /></colgroup>' +
+              '<tr style="height:7mm">' +
+                '<td colspan="2" style="text-align:center;font-size:11pt">請購單位</td>' +
+                '<td style="text-align:center;font-size:11pt">採購單位</td>' +
+                '<td style="text-align:center;font-size:11pt">主計單位預算審核</td>' +
+                '<td style="text-align:center;font-size:11pt">機關長官</td>' +
+              '</tr>' +
+              '<tr style="height:17mm">' +
+                '<td style="vertical-align:top;font-size:10pt">事由：' + (pd.reason ? '<div style="margin-top:1mm;font-size:9pt">' + esc(pd.reason) + '</div>' : '') + '</td>' +
+                '<td></td>' +
+                '<td rowspan="2" style="vertical-align:top;font-size:10pt">辦理經過：</td>' +
+                '<td rowspan="2" style="vertical-align:top;font-size:10pt">審核意見：</td>' +
+                '<td rowspan="3"></td>' +
+              '</tr>' +
+              '<tr style="height:6mm">' +
+                '<td colspan="2" style="text-align:center;font-size:10.5pt">加會有關單位</td>' +
+              '</tr>' +
+              '<tr style="height:20mm">' +
+                '<td style="vertical-align:top;font-size:10pt">意見：</td>' +
+                '<td></td>' +
+                '<td></td>' +
+                '<td></td>' +
+              '</tr>' +
+            '</table>' +
+          '</div>' +
+        '</div>' +
+
+        '<!-- 頁尾 (比照 ar415 PDF) -->' +
+        '<div style="text-align:right;font-size:10pt;padding-top:1.5mm">報表編號：ar415　　列印日期：' + esc(printDateSlash) + '</div>' +
+      '</div>';
+
+    // 超過 7 項自動產生第 2 頁《採購品名規格明細清單》
+    let page2ItemsHtml = '';
+    if (hasOverItems) {
+      const overflowRows = items.map(function (it, idx) {
+        const upNum = Number(String(it.unitPrice || '').replace(/,/g, '').trim());
+        const upDisp = (String(it.unitPrice || '').trim() !== '' && !isNaN(upNum)) ? fmtMoney(upNum) : esc(it.unitPrice);
+        const tpNum = Number(String(it.totalPrice || '').replace(/,/g, '').trim());
+        const tpDisp = (String(it.totalPrice || '').trim() !== '' && !isNaN(tpNum)) ? fmtMoney(tpNum) : esc(it.totalPrice);
+        return '<tr style="height:7.5mm">' +
+          '<td style="text-align:center">' + (idx + 1) + '</td>' +
+          '<td>' + esc(it.name) + '</td>' +
+          '<td>' + esc(it.spec) + '</td>' +
+          '<td style="text-align:right">' + esc(it.qty) + '</td>' +
+          '<td style="text-align:center">' + esc(it.unit) + '</td>' +
+          '<td style="text-align:right">' + upDisp + '</td>' +
+          '<td style="text-align:right">' + tpDisp + '</td>' +
+          '<td>' + esc(it.note) + '</td>' +
+        '</tr>';
+      }).join('');
+
+      page2ItemsHtml =
+        '<div class="a4-print-page">' +
+          '<div>' +
+            '<div style="display:flex;justify-content:flex-end;font-size:10.5pt;line-height:1.45">' +
+              '<div style="width:66mm">' +
+                '<div>日　期：<span style="margin-left:2mm">' + esc(rocDate) + '</span></div>' +
+                '<div>簽證號：<span style="margin-left:2mm">' + esc(voucher.voucherCode) + '</span></div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="text-align:center;font-size:15pt;margin-top:-5mm;letter-spacing:1.5px">臺南市立圖書館</div>' +
+            '<div style="text-align:center;font-size:16pt;font-weight:700;margin:1.5mm 0 3mm 0">採購品名規格明細清單（第 2 頁附表）</div>' +
+            '<div style="font-size:10pt;margin-bottom:2.5mm">用途說明：' + esc(voucher.fullPurpose) + '</div>' +
+            '<table class="vp-table vp-table-outer">' +
+              '<colgroup>' +
+                '<col style="width:7%" />' +
+                '<col style="width:27%" />' +
+                '<col style="width:16%" />' +
+                '<col style="width:8%" />' +
+                '<col style="width:8%" />' +
+                '<col style="width:10%" />' +
+                '<col style="width:11%" />' +
+                '<col style="width:13%" />' +
+              '</colgroup>' +
+              '<tr style="height:8mm;background:#f8fafc">' +
+                '<th style="text-align:center">項次</th>' +
+                '<th style="text-align:center">採購品名</th>' +
+                '<th style="text-align:center">規格(樣式)</th>' +
+                '<th style="text-align:center">數量</th>' +
+                '<th style="text-align:center">單位</th>' +
+                '<th style="text-align:center">單價</th>' +
+                '<th style="text-align:center">總額</th>' +
+                '<th style="text-align:center">備註</th>' +
+              '</tr>' +
+              overflowRows +
+              '<tr style="height:8mm">' +
+                '<td colspan="6" style="text-align:right;font-weight:700">合計（共 ' + items.length + ' 項）</td>' +
+                '<td style="text-align:right;font-weight:700">' + esc(tableTotalStr) + '</td>' +
+                '<td></td>' +
+              '</tr>' +
+            '</table>' +
+          '</div>' +
+          '<div style="text-align:right;font-size:10pt;padding-top:2mm">報表編號：ar415　　列印日期：' + esc(printDateSlash) + '</div>' +
+        '</div>';
+    }
+
+    // 多受款人自動產生《受款人清單明細表》附頁
+    let multiPayeeAttachmentHtml = '';
+    if (!isSingle) {
+      const listRows = voucher.payees.map(function (p, i) {
+        return '<tr style="height:7.5mm">' +
+          '<td style="text-align:center">' + (i + 1) + '</td>' +
+          '<td>' + esc(p.payeeName) + '</td>' +
+          '<td>' + esc(p.accountName || p.payeeName) + '</td>' +
+          '<td>' + esc(p.taxOrId || '') + '</td>' +
+          '<td>' + esc(p.bankBranch || p.hasProfile || '') + '</td>' +
+          '<td>' + esc(p.accountNo || '') + '</td>' +
+          '<td style="text-align:right">' + fmtMoney(p.amount) + '</td>' +
+        '</tr>';
+      }).join('');
+
+      multiPayeeAttachmentHtml =
+        '<div class="a4-print-page">' +
+          '<div>' +
+            '<div style="display:flex;justify-content:flex-end;font-size:10.5pt;line-height:1.45">' +
+              '<div style="width:66mm">' +
+                '<div>日　期：<span style="margin-left:2mm">' + esc(rocDate) + '</span></div>' +
+                '<div>簽證號：<span style="margin-left:2mm">' + esc(voucher.voucherCode) + '</span></div>' +
+              '</div>' +
+            '</div>' +
+            '<div style="text-align:center;font-size:15pt;margin-top:-5mm;letter-spacing:1.5px">臺南市立圖書館</div>' +
+            '<div style="text-align:center;font-size:16pt;font-weight:700;margin:1.5mm 0 3mm 0">受款人清單明細表</div>' +
+            '<div style="font-size:10pt;margin-bottom:2.5mm">用途說明：' + esc(voucher.fullPurpose) + '</div>' +
+            '<table class="vp-table vp-table-outer">' +
+              '<colgroup>' +
+                '<col style="width:7%" />' +
+                '<col style="width:17%" />' +
+                '<col style="width:17%" />' +
+                '<col style="width:14%" />' +
+                '<col style="width:21%" />' +
+                '<col style="width:14%" />' +
+                '<col style="width:10%" />' +
+              '</colgroup>' +
+              '<tr style="height:8mm;background:#f8fafc">' +
+                '<th style="text-align:center">序號</th>' +
+                '<th style="text-align:center">受款人</th>' +
+                '<th style="text-align:center">帳號戶名</th>' +
+                '<th style="text-align:center">身分證/統編</th>' +
+                '<th style="text-align:center">金融機構(分行)/建檔</th>' +
+                '<th style="text-align:center">帳號</th>' +
+                '<th style="text-align:center">金額</th>' +
+              '</tr>' +
+              listRows +
+              '<tr style="height:8mm">' +
+                '<td colspan="6" style="text-align:right;font-weight:700">合計總額（新臺幣）</td>' +
+                '<td style="text-align:right;font-weight:700">' + fmtMoney(voucher.totalAmount) + '</td>' +
+              '</tr>' +
+            '</table>' +
+          '</div>' +
+          '<div style="text-align:right;font-size:10pt;padding-top:2mm">報表編號：ar415　　列印日期：' + esc(printDateSlash) + '</div>' +
+        '</div>';
+    }
+
+    document.getElementById('printSheetPaper').innerHTML = page1Html + page2ItemsHtml + multiPayeeAttachmentHtml;
+  }
+
   function openPrintModal(voucher) {
     if (!voucher) return;
     state.currentPrintVoucher = voucher;
+
+    // 載入此簽付單已儲存之採購品名明細（若無則初始化空白）
+    const saved = voucher.purchaseDetails || {};
+    state.currentPrintDetails = {
+      items: Array.isArray(saved.items) ? saved.items.map(function (it) {
+        return {
+          name: it.name || '',
+          spec: it.spec || '',
+          qty: it.qty || '',
+          unit: it.unit || '',
+          unitPrice: it.unitPrice || '',
+          totalPrice: it.totalPrice || '',
+          note: it.note || ''
+        };
+      }) : [],
+      reason: saved.reason || '',
+      evalDate: saved.evalDate || '',
+      deliveryDate: saved.deliveryDate || '',
+      deliveryPlace: saved.deliveryPlace || ''
+    };
+
+    document.getElementById('pd_reason').value = state.currentPrintDetails.reason;
+    document.getElementById('pd_evalDate').value = state.currentPrintDetails.evalDate;
+    document.getElementById('pd_deliveryDate').value = state.currentPrintDetails.deliveryDate;
+    document.getElementById('pd_deliveryPlace').value = state.currentPrintDetails.deliveryPlace;
 
     // 設定個人動支單分頁下拉選單
     const sel = document.getElementById('syncTargetSheetSelect');
@@ -2139,138 +2613,41 @@
 
     document.getElementById('syncedSheetOpenLink').classList.add('hidden');
 
-    // 組裝與試算表「動支單」100% 一致的 A4 標準表格版面
-    const rocDate = voucher.sendDateRoc || (voucher.sendDate ? isoToRoc(voucher.sendDate) : '');
-    const isSingle = voucher.payees.length === 1;
-    const py0 = voucher.payees[0] || {};
-    const singlePayeeDisplay = (py0.accountName && py0.accountName.trim()) ? py0.accountName.trim() : (py0.payeeName || '');
-    const payMethodCell = isSingle ? '電匯(e企)' : '';
-    const payeeCell = isSingle ? singlePayeeDisplay : '詳受款人清單';
-    const bankCell = isSingle ? (py0.bankBranch || '') : '';
-    const accCell = isSingle ? (py0.accountNo || '') : '';
-
-    let multiPayeeAttachmentHtml = '';
-    if (!isSingle) {
-      const listRows = voucher.payees.map(function (p, i) {
-        return '<tr>' +
-          '<td class="text-center">' + (i + 1) + '</td>' +
-          '<td>' + esc(p.payeeName) + '</td>' +
-          '<td>' + esc(p.accountName || p.payeeName) + '</td>' +
-          '<td class="font-mono">' + esc(p.taxOrId || '') + '</td>' +
-          '<td>' + esc(p.bankBranch || p.hasProfile || '') + '</td>' +
-          '<td class="font-mono">' + esc(p.accountNo || '') + '</td>' +
-          '<td class="text-right font-mono font-bold">' + fmtMoney(p.amount) + '</td>' +
-        '</tr>';
-      }).join('');
-
-      multiPayeeAttachmentHtml =
-        '<div class="page-break-before mt-8 pt-4">' +
-          '<div class="text-center font-bold text-lg mb-1">臺南市立圖書館 受款人清單明細表</div>' +
-          '<div class="flex justify-between text-xs mb-2">' +
-            '<span>簽證號：<strong>' + esc(voucher.voucherCode) + '</strong></span>' +
-            '<span>日期：' + esc(rocDate || '　　年　　月　　日') + '</span>' +
-          '</div>' +
-          '<div class="text-xs mb-2">用途說明：' + esc(voucher.fullPurpose) + '</div>' +
-          '<table class="voucher-print-table">' +
-            '<thead><tr style="background:#f8fafc">' +
-              '<th style="width:7%">序號</th>' +
-              '<th style="width:17%">受款人</th>' +
-              '<th style="width:17%">帳號戶名</th>' +
-              '<th style="width:14%">身分證/統編</th>' +
-              '<th style="width:21%">金融機構(分行)/建檔</th>' +
-              '<th style="width:14%">帳號</th>' +
-              '<th style="width:10%">金額</th>' +
-            '</tr></thead>' +
-            '<tbody>' + listRows +
-              '<tr><td colspan="6" class="text-right font-bold">合計總額（新臺幣）</td><td class="text-right font-mono font-bold">' + fmtMoney(voucher.totalAmount) + '</td></tr>' +
-            '</tbody>' +
-          '</table>' +
-        '</div>';
-    }
-
-    document.getElementById('printSheetPaper').innerHTML =
-      '<div>' +
-        '<div class="flex justify-end text-xs mb-0.5">日　期：<span class="inline-block min-w-[115px] border-b border-black text-center">' + esc(rocDate) + '</span></div>' +
-        '<div class="flex justify-between items-end mb-1">' +
-          '<div class="text-lg font-bold tracking-widest pl-24">臺南市立圖書館</div>' +
-          '<div class="text-xs">簽證號：<strong class="font-mono text-sm">' + esc(voucher.voucherCode) + '</strong></div>' +
-        '</div>' +
-        '<div class="text-center font-bold text-base mb-2 tracking-wide">採購(費用動支)_申請單暨黏貼憑證用紙</div>' +
-
-        '<table class="voucher-print-table">' +
-          '<tr>' +
-            '<td style="width:12%" class="text-center font-bold">憑證編號</td>' +
-            '<td style="width:34%" colspan="2" class="text-center font-bold">預　算　科　目</td>' +
-            '<td style="width:16%" class="text-center font-bold">金　額</td>' +
-            '<td style="width:38%" class="text-center font-bold">用　途　說　明</td>' +
-          '</tr>' +
-          '<tr>' +
-            '<td rowspan="4" class="text-center"></td>' +
-            '<td style="width:12%">業務計畫:</td>' +
-            '<td style="width:22%">文化業務</td>' +
-            '<td rowspan="4" class="text-center font-mono font-bold text-base">' + fmtMoney(voucher.totalAmount) + '</td>' +
-            '<td rowspan="4" style="vertical-align:top">' + esc(voucher.fullPurpose) + '</td>' +
-          '</tr>' +
-          '<tr><td>工作計畫:</td><td>圖書館業務</td></tr>' +
-          '<tr><td>用途別:</td><td>' + esc(voucher.category) + '</td></tr>' +
-          '<tr><td colspan="2" style="font-size:11px">預算科目代碼: 115-1-0253261100</td></tr>' +
-        '</table>' +
-
-        '<table class="voucher-print-table" style="margin-top:-1px">' +
-          '<tr>' +
-            '<td style="width:25%" class="text-center font-bold">經(承)辦單位</td>' +
-            '<td style="width:25%" class="text-center font-bold">保　管 / 驗收(證明)</td>' +
-            '<td style="width:25%" class="text-center font-bold">主(會)計單位</td>' +
-            '<td style="width:25%" class="text-center font-bold">機 關 長 官</td>' +
-          '</tr>' +
-          '<tr style="height:68px"><td></td><td></td><td></td><td></td></tr>' +
-        '</table>' +
-
-        '<div class="text-center text-xs tracking-widest my-3 py-1 border-y border-dashed border-black">' +
-          '-------------------- 憑　　證　　粘　　貼　　線 --------------------' +
-        '</div>' +
-
-        '<div style="height:175px"></div>' +
-
-        '<table class="voucher-print-table">' +
-          '<tr>' +
-            '<td style="width:13%" class="font-bold">採購單位</td>' +
-            '<td style="width:27%">臺南市立圖書館</td>' +
-            '<td style="width:13%" class="font-bold">申請日期</td>' +
-            '<td style="width:20%">' + esc(rocDate) + '</td>' +
-            '<td style="width:13%" class="font-bold">合計金額</td>' +
-            '<td style="width:14%" class="text-right font-mono font-bold">' + fmtMoney(voucher.totalAmount) + '</td>' +
-          '</tr>' +
-          '<tr>' +
-            '<td class="font-bold">交貨日期</td><td></td>' +
-            '<td class="font-bold">交貨地點</td><td></td>' +
-            '<td class="font-bold">支付方式</td><td>' + esc(payMethodCell) + '</td>' +
-          '</tr>' +
-          '<tr>' +
-            '<td class="font-bold">受款人</td><td>' + esc(payeeCell) + '</td>' +
-            '<td class="font-bold">金融機構</td><td>' + esc(bankCell) + '</td>' +
-            '<td class="font-bold">帳　　號</td><td class="font-mono" style="font-size:11px">' + esc(accCell) + '</td>' +
-          '</tr>' +
-        '</table>' +
-
-        '<table class="voucher-print-table" style="margin-top:-1px">' +
-          '<tr>' +
-            '<td style="width:25%" class="text-center font-bold">請 購 單 位</td>' +
-            '<td style="width:25%" class="text-center font-bold">採 購 單 位</td>' +
-            '<td style="width:25%" class="text-center font-bold">主計單位預算審核</td>' +
-            '<td style="width:25%" class="text-center font-bold">機 關 長 官</td>' +
-          '</tr>' +
-          '<tr style="height:64px;vertical-align:top">' +
-            '<td style="font-size:11px">事由：</td>' +
-            '<td style="font-size:11px">辦理經過：</td>' +
-            '<td style="font-size:11px">審核意見：</td>' +
-            '<td></td>' +
-          '</tr>' +
-        '</table>' +
-      '</div>' +
-      multiPayeeAttachmentHtml;
-
+    renderPurchaseItemsEditor();
+    renderPrintPaper();
     openModal('printModal');
+  }
+
+  async function handleSavePurchaseDetails() {
+    const v = state.currentPrintVoucher;
+    if (!v) return;
+    const btn = document.getElementById('savePurchaseDetailsBtn');
+    const origTxt = btn.textContent;
+    btn.disabled = true;
+    btn.textContent = '⏳ 儲存中...';
+
+    try {
+      const res = await callGasApi('savePurchaseDetails', {
+        voucherCode: v.voucherCode,
+        sheetRow: (v.sheetRows && v.sheetRows[0]) || 0,
+        purchaseDetails: state.currentPrintDetails
+      });
+      if (!res || !res.success) {
+        showToast((res && res.error) || '儲存採購明細失敗', 'error');
+        return;
+      }
+      if (res.data) {
+        applyInitialData(res.data);
+        const updated = state.vouchers.find(function (item) { return item.groupKey === v.groupKey; });
+        if (updated) state.currentPrintVoucher = updated;
+      }
+      showToast(res.message || '已儲存採購明細至試算表！', 'success');
+    } catch (err) {
+      showToast('儲存連線失敗：' + err.message, 'error');
+    } finally {
+      btn.disabled = false;
+      btn.textContent = origTxt;
+    }
   }
 
   async function handleSyncVoucherToSheet() {
@@ -2712,6 +3089,75 @@
     // --- 列印與試算表同步 Modal 事件 ---
     document.getElementById('syncToSheetBtn').onclick = handleSyncVoucherToSheet;
     document.getElementById('triggerBrowserPrintBtn').onclick = function () { window.print(); };
+    document.getElementById('togglePurchaseEditorBtn').onclick = function () {
+      document.getElementById('purchaseEditorPanel').classList.toggle('hidden');
+    };
+    document.getElementById('addPurchaseItemBtn').onclick = function () {
+      state.currentPrintDetails.items.push({ name: '', spec: '', qty: '', unit: '', unitPrice: '', totalPrice: '', note: '' });
+      renderPurchaseItemsEditor();
+      renderPrintPaper();
+    };
+    document.getElementById('quickFillItemFromSummaryBtn').onclick = function () {
+      const v = state.currentPrintVoucher;
+      if (!v) return;
+      state.currentPrintDetails.items.push({
+        name: v.summary || '',
+        spec: '',
+        qty: '1',
+        unit: '式',
+        unitPrice: String(v.totalAmount || ''),
+        totalPrice: String(v.totalAmount || ''),
+        note: ''
+      });
+      renderPurchaseItemsEditor();
+      renderPrintPaper();
+    };
+    document.getElementById('savePurchaseDetailsBtn').onclick = handleSavePurchaseDetails;
+
+    document.getElementById('purchaseItemsEditorTbody').addEventListener('input', function (ev) {
+      const inp = ev.target.closest('.pd-item-field');
+      if (!inp) return;
+      const tr = inp.closest('tr');
+      const idx = Number(tr.getAttribute('data-idx'));
+      const field = inp.getAttribute('data-field');
+      const item = state.currentPrintDetails.items[idx];
+      if (!item) return;
+
+      item[field] = inp.value;
+      if (field === 'qty' || field === 'unitPrice') {
+        const q = Number(String(item.qty || '').replace(/,/g, '').trim());
+        const up = Number(String(item.unitPrice || '').replace(/,/g, '').trim());
+        if (String(item.qty || '').trim() !== '' && String(item.unitPrice || '').trim() !== '' && !isNaN(q) && !isNaN(up)) {
+          const calc = Math.round(q * up);
+          item.totalPrice = String(calc);
+          const tpInput = tr.querySelector('input[data-field="totalPrice"]');
+          if (tpInput) tpInput.value = item.totalPrice;
+        }
+      }
+      updatePurchaseEditorBadges(state.currentPrintVoucher);
+      renderPrintPaper();
+    });
+
+    document.getElementById('purchaseItemsEditorTbody').addEventListener('click', function (ev) {
+      const delBtn = ev.target.closest('.pd-del-item');
+      if (!delBtn) return;
+      const idx = Number(delBtn.getAttribute('data-idx'));
+      state.currentPrintDetails.items.splice(idx, 1);
+      renderPurchaseItemsEditor();
+      renderPrintPaper();
+    });
+
+    [
+      ['pd_reason', 'reason'],
+      ['pd_evalDate', 'evalDate'],
+      ['pd_deliveryDate', 'deliveryDate'],
+      ['pd_deliveryPlace', 'deliveryPlace']
+    ].forEach(function (pair) {
+      document.getElementById(pair[0]).addEventListener('input', function (ev) {
+        state.currentPrintDetails[pair[1]] = ev.target.value;
+        renderPrintPaper();
+      });
+    });
 
     // --- 關閉 Modal 通用處理 ---
     document.querySelectorAll('.close-modal-btn').forEach(function (btn) {
