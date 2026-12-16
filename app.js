@@ -2224,7 +2224,7 @@
       return it.name || it.spec || it.qty || it.unit || it.unitPrice || it.totalPrice || it.note;
     });
 
-    const rocDate = voucher.sendDateRoc || (voucher.sendDate ? isoToRoc(voucher.sendDate) : '');
+    const rocDate = voucher.createDate ? isoToRoc(voucher.createDate) : (voucher.createDateDisplay || '');
     const printDateSlash = todayRocSlash();
     const isSingle = voucher.payees.length === 1;
     const py0 = voucher.payees[0] || {};
