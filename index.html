@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>2026 南市圖推廣組經費控管系統</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://accounts.google.com/gsi/client" async defer></script>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Noto+Sans+TC:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    body {
+      font-family: 'Inter', 'Noto Sans TC', sans-serif;
+      background-color: #f3f4f6;
+      color: #1f2937;
+    }
+    .loading-spinner {
+      border: 3px solid #e5e7eb;
+      border-top: 3px solid #2563eb;
+      border-radius: 50%;
+      width: 24px;
+      height: 24px;
+      animation: spin 0.85s linear infinite;
+    }
+    @keyframes spin {
+      0% { transform: rotate(0deg); }
+      100% { transform: rotate(360deg); }
+    }
+    .form-label {
+      display: block;
+      margin-bottom: 0.35rem;
+      font-weight: 600;
+      color: #374151;
+      font-size: 0.85rem;
+    }
+    .form-input, .form-select {
+      width: 100%;
+      padding: 0.55rem 0.75rem;
+      border: 1px solid #d1d5db;
+      border-radius: 0.5rem;
+      font-size: 0.875rem;
+      background-color: #fff;
+      transition: border-color 0.15s, box-shadow 0.15s;
+    }
+    .form-input:focus, .form-select:focus {
+      outline: none;
+      border-color: #2563eb;
+      box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.15);
+    }
+    .form-input.is-invalid {
+      border-color: #dc2626;
+      background-color: #fef2f2;
+    }
+    .combo-dropdown {
+      position: absolute;
+      z-index: 60;
+      left: 0;
+      right: 0;
+      top: 100%;
+      margin-top: 0.25rem;
+      max-height: 260px;
+      overflow-y: auto;
+      background: #ffffff;
+      border: 1px solid #cbd5e1;
+      border-radius: 0.5rem;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.15);
+    }
+    .combo-item {
+      padding: 0.5rem 0.75rem;
+      font-size: 0.85rem;
+      cursor: pointer;
+      border-bottom: 1px solid #f1f5f9;
+    }
+    .combo-item:last-child {
+      border-bottom: none;
+    }
+    .combo-item:hover, .combo-item.active {
+      background-color: #eff6ff;
+      color: #1d4ed8;
+    }
+    .nav-tab {
+      padding: 0.65rem 1.1rem;
+      font-weight: 600;
+      font-size: 0.9rem;
+      border-bottom: 3px solid transparent;
+      color: #4b5563;
+      transition: all 0.15s;
+      display: inline-flex;
+      align-items: center;
+      gap: 0.4rem;
+      white-space: nowrap;
+    }
+    .nav-tab:hover {
+      color: #1d4ed8;
+      background-color: #f8fafc;
+    }
+    .nav-tab.active {
+      color: #1d4ed8;
+      border-bottom-color: #2563eb;
+      background-color: #eff6ff;
+    }
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 100;
+      background-color: rgba(15, 23, 42, 0.55);
+      backdrop-filter: blur(3px);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 1rem;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    /* A4 動支單列印專用樣式 */
+    .voucher-print-sheet {
+      font-family: 'DFKai-SB', 'BiauKai', '标楷体', 'Noto Sans TC', serif;
+      color: #000;
+      background: #fff;
+    }
+    .voucher-print-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+    .voucher-print-table td, .voucher-print-table th {
+      border: 1px solid #000;
+      padding: 5px 7px;
+      font-size: 13px;
+      line-height: 1.35;
+      vertical-align: middle;
+      word-break: break-word;
+    }
+
+    @media print {
+      @page {
+        size: A4 portrait;
+        margin: 10mm;
+      }
+      body {
+        background: #fff !important;
+      }
+      #authView, #appView, #detailModal, #settingsModal, #toastContainer, .no-print {
+        display: none !important;
+      }
+      #printModal {
+        position: static !important;
+        display: block !important;
+        background: transparent !important;
+        padding: 0 !important;
+        backdrop-filter: none !important;
+      }
+      #printModalCard {
+        box-shadow: none !important;
+        border: none !important;
+        max-width: 100% !important;
+        max-height: none !important;
+        overflow: visible !important;
+        padding: 0 !important;
+        margin: 0 !important;
+      }
+      #printAreaContainer {
+        padding: 0 !important;
+      }
+      .page-break-before {
+        page-break-before: always;
+      }
+    }
+  </style>
+</head>
+<body class="min-h-screen">
+
+  <!-- Toast 通知區 -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-[200] flex flex-col gap-2 max-w-md w-full pointer-events-none px-4 sm:px-0"></div>
+
+  <!-- ===================================================================== -->
+  <!-- 1. 登入驗證畫面 (#authView) -->
+  <!-- ===================================================================== -->
+  <div id="authView" class="min-h-screen flex flex-col items-center justify-center p-4 bg-gradient-to-br from-slate-100 via-blue-50 to-indigo-100">
+    <div class="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-8 text-center relative">
+      <button type="button" id="openSettingsBtnAuth" class="absolute top-4 right-4 text-slate-400 hover:text-slate-700 text-sm flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-100" title="連線參數設定">
+        ⚙️ 設定
+      </button>
+
+      <div class="w-14 h-14 mx-auto mb-4 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-2xl font-bold shadow-md">
+        圖
+      </div>
+      <h1 id="authSystemTitle" class="text-2xl font-bold text-slate-800 mb-1">2026 南市圖推廣組經費控管系統</h1>
+      <p class="text-sm text-slate-500 mb-6">臺南市立圖書館推廣服務組・簽付登打與經費預控平台</p>
+
+      <!-- 尚未設定 config 提示 -->
+      <div id="configMissingAlert" class="hidden mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-left text-xs text-amber-900">
+        <div class="font-bold mb-1">⚠️ 尚未完成系統連線設定</div>
+        <p class="mb-2">請在 <code class="bg-amber-100 px-1 rounded">config.js</code> 填入 GAS 部署網址與 Google Client ID，或點擊右上角「⚙️ 設定」直接填入測試。</p>
+        <button type="button" id="quickConfigBtn" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-semibold">立即填寫連線設定</button>
+      </div>
+
+      <!-- 驗證載入中狀態 -->
+      <div id="authLoadingBox" class="hidden py-4">
+        <div class="loading-spinner mx-auto mb-3"></div>
+        <div id="authLoadingText" class="text-sm font-medium text-blue-700">正在驗證您的「辦公室人員」授權身分...</div>
+      </div>
+
+      <!-- Google 登入按鈕區 -->
+      <div id="googleSignInBox" class="flex flex-col items-center justify-center my-2">
+        <div id="g_id_signin" class="min-h-[44px] flex justify-center"></div>
+        <p class="text-xs text-slate-500 mt-3 leading-relaxed">
+          請使用列於試算表<strong class="text-slate-700">「辦公室人員」</strong>分頁之公務信箱（<code class="text-slate-600">@tnml.tn.edu.tw</code>）或已登記之個人備用 Gmail 登入。
+        </p>
+      </div>
+
+      <!-- 錯誤訊息區 -->
+      <div id="authErrorBox" class="hidden mt-4 p-3.5 rounded-xl bg-red-50 border border-red-200 text-sm text-red-700 text-left"></div>
+    </div>
+    <p class="text-xs text-slate-400 mt-6">資料安全保護：所有讀寫操作均經由後端驗證「辦公室人員」授權名單</p>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- 2. 主系統畫面 (#appView) -->
+  <!-- ===================================================================== -->
+  <div id="appView" class="hidden min-h-screen flex flex-col">
+    <!-- 頂部導覽列 -->
+    <header class="bg-white border-b border-slate-200 sticky top-0 z-40 shadow-sm">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6">
+        <div class="flex flex-wrap items-center justify-between py-3 gap-3">
+          <div class="flex items-center gap-3">
+            <div class="w-9 h-9 rounded-xl bg-blue-600 text-white flex items-center justify-center font-bold text-lg shadow-sm">圖</div>
+            <div>
+              <h1 class="text-lg sm:text-xl font-bold text-slate-800 leading-tight" id="appSystemTitle">2026 南市圖推廣組經費控管系統</h1>
+              <div class="text-xs text-slate-500 flex items-center gap-2">
+                <span id="lastSyncTimeText">資料已同步</span>
+                <span>·</span>
+                <a id="openSpreadsheetLink" href="#" target="_blank" rel="noopener" class="text-blue-600 hover:underline">開啟原始試算表 ↗</a>
+              </div>
+            </div>
+          </div>
+
+          <div class="flex items-center gap-2 sm:gap-3">
+            <button type="button" id="refreshAllBtn" class="px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 inline-flex items-center gap-1.5">
+              <span id="refreshBtnIcon">🔄</span> 重新同步
+            </button>
+            <div class="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-full border border-slate-200">
+              <img id="userAvatar" src="" alt="" class="hidden w-6 h-6 rounded-full" />
+              <div class="text-xs sm:text-sm">
+                <span class="font-bold text-slate-800" id="userNameBadge">-</span>
+                <span id="userRoleBadge" class="ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800">-</span>
+              </div>
+            </div>
+            <button type="button" id="logoutBtn" class="px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200">
+              登出
+            </button>
+          </div>
+        </div>
+
+        <!-- 主功能分頁籤 -->
+        <nav class="flex overflow-x-auto -mb-px gap-1" aria-label="Tabs">
+          <button type="button" class="nav-tab active" data-tab="dashboard">
+            📊 總經費與專案總覽
+          </button>
+          <button type="button" class="nav-tab" data-tab="form">
+            ➕ <span id="formTabTitleText">新增簽付資料</span>
+          </button>
+          <button type="button" class="nav-tab" data-tab="records">
+            🔍 簽付紀錄查詢 <span id="recordsCountBadge" class="ml-1 px-1.5 py-0.2 text-xs rounded-full bg-slate-200 text-slate-700">0</span>
+          </button>
+          <button type="button" class="nav-tab" data-tab="approval">
+            ✅ 審核作業 <span id="pendingCountBadge" class="ml-1 px-1.5 py-0.2 text-xs rounded-full bg-amber-500 text-white font-bold">0</span>
+          </button>
+        </nav>
+      </div>
+    </header>
+
+    <!-- 全域首次載入遮罩 -->
+    <div id="globalLoadingBar" class="hidden bg-blue-50 border-b border-blue-200 py-2.5 px-4 text-center text-sm text-blue-700 font-medium">
+      <span class="inline-block w-4 h-4 border-2 border-blue-300 border-t-blue-700 rounded-full animate-spin align-middle mr-2"></span>
+      <span id="globalLoadingText">正在從試算表載入最新經費與簽付資料...</span>
+    </div>
+
+    <!-- 主內容容器 -->
+    <main class="flex-grow max-w-7xl w-full mx-auto px-4 sm:px-6 py-6">
+
+      <!-- =============================================================== -->
+      <!-- 分頁 1：📊 總經費與專案總覽 (tab-dashboard) -->
+      <!-- =============================================================== -->
+      <section id="tab-dashboard" class="tab-panel space-y-6">
+        <!-- 4 大核心指標卡 -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">組內總經費目前餘額</div>
+            <div class="text-2xl font-bold text-emerald-700 mt-1" id="kpiMainBalance">$0</div>
+            <div class="mt-2 text-xs text-slate-500 flex justify-between">
+              <span>預控款項：<strong id="kpiMainReserved" class="text-slate-700">$0</strong></span>
+              <span>尚可分配：<strong id="kpiMainAllocatable" class="text-blue-700">$0</strong></span>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">組內年度累計實支</div>
+            <div class="text-2xl font-bold text-slate-800 mt-1" id="kpiMainSpent">$0</div>
+            <div class="mt-2 text-xs text-slate-500 flex justify-between">
+              <span>原總預算：<strong id="kpiMainAnnualBudget" class="text-slate-700">$0</strong></span>
+              <span>加減簽額：<strong id="kpiMainNetAdj" class="text-slate-700">$0</strong></span>
+            </div>
+          </div>
+
+          <div class="bg-white rounded-xl p-5 shadow-sm border border-slate-200">
+            <div class="text-xs font-semibold text-slate-500 uppercase tracking-wider">補助案及代辦經費目前總餘額</div>
+            <div class="text-2xl font-bold text-indigo-700 mt-1" id="kpiSubsidyBalance">$0</div>
+            <div class="mt-2 text-xs text-slate-500">
+              涵蓋 <strong id="kpiSubsidyGroupCount" class="text-slate-700">0</strong> 項補助／代辦計畫群組
+            </div>
+          </div>
+
+          <div class="bg-white rounded-xl p-5 shadow-sm border border-amber-200 bg-gradient-to-br from-white to-amber-50/50 cursor-pointer hover:border-amber-400 transition" id="kpiPendingCard">
+            <div class="text-xs font-semibold text-amber-800 uppercase tracking-wider flex items-center justify-between">
+              <span>⏳ 待審核簽付單（尚未押送出日）</span>
+              <span class="text-amber-600">前往 ➔</span>
+            </div>
+            <div class="text-2xl font-bold text-amber-700 mt-1"><span id="kpiPendingCount">0</span> 張</div>
+            <div class="mt-2 text-xs text-amber-800">
+              待審核總額：<strong id="kpiPendingAmount">$0</strong>（審核押日後計入各月實支）
+            </div>
+          </div>
+        </div>
+
+        <!-- 總覽子視圖切換 -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="p-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap gap-2">
+              <button type="button" class="dash-subtab px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-blue-600 text-white" data-subtab="projects">
+                📁 各專案／計畫預控總覽
+              </button>
+              <button type="button" class="dash-subtab px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-white text-slate-700 border border-slate-300 hover:bg-slate-100" data-subtab="internal">
+                🏛️ 組內總經費科目 (24項)
+              </button>
+              <button type="button" class="dash-subtab px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-white text-slate-700 border border-slate-300 hover:bg-slate-100" data-subtab="subsidy">
+                📑 補助案及代辦經費總覽
+              </button>
+            </div>
+            <div class="text-xs text-slate-500">
+              點擊任一專案或簽證號科目可展開明細，或一鍵帶入新增簽付
+            </div>
+          </div>
+
+          <!-- 子視圖 A：各專案／計畫預控總覽 -->
+          <div id="dash-projects" class="dash-subpanel p-4 sm:p-5">
+            <div class="grid grid-cols-1 sm:grid-cols-4 gap-3 mb-4">
+              <div>
+                <label class="form-label text-xs">專案狀態</label>
+                <select id="projFilterStatus" class="form-select">
+                  <option value="辦理中" selected>辦理中專案</option>
+                  <option value="ALL">全部專案（含結案）</option>
+                  <option value="結案">已結案專案</option>
+                </select>
+              </div>
+              <div>
+                <label class="form-label text-xs">承辦人篩選</label>
+                <select id="projFilterOwner" class="form-select">
+                  <option value="">全部承辦</option>
+                </select>
+              </div>
+              <div class="sm:col-span-2">
+                <label class="form-label text-xs">搜尋專案名稱或匡列簽證號</label>
+                <input type="text" id="projFilterKeyword" class="form-input" placeholder="輸入計畫關鍵字（如：多元、城市灶咖、嬰幼兒）或 3 碼簽證號..." />
+              </div>
+            </div>
+
+            <div id="projectsGridContainer" class="space-y-3"></div>
+          </div>
+
+          <!-- 子視圖 B：組內總經費科目一覽 -->
+          <div id="dash-internal" class="dash-subpanel hidden p-4 sm:p-5">
+            <div class="mb-3 flex flex-wrap justify-between items-center gap-2">
+              <input type="text" id="internalFilterKeyword" class="form-input max-w-sm" placeholder="搜尋門別、簽證號（如 139）或科目名稱..." />
+              <span class="text-xs text-slate-500">※「目前餘額」與會計系統金額連動（依已押送出日期之簽付單計算各月實支）</span>
+            </div>
+            <div class="overflow-x-auto">
+              <table class="min-w-full text-sm border-collapse">
+                <thead>
+                  <tr class="bg-slate-100 text-slate-700 border-b border-slate-200 text-left">
+                    <th class="py-2.5 px-3">門別</th>
+                    <th class="py-2.5 px-3">簽證號</th>
+                    <th class="py-2.5 px-3">科目名稱</th>
+                    <th class="py-2.5 px-3 text-right">預控款項</th>
+                    <th class="py-2.5 px-3 text-right">目前餘額</th>
+                    <th class="py-2.5 px-3 text-right">尚可分配</th>
+                    <th class="py-2.5 px-3 text-right">累計總支出</th>
+                    <th class="py-2.5 px-3 text-center">操作</th>
+                  </tr>
+                </thead>
+                <tbody id="internalSubjectsTbody" class="divide-y divide-slate-100"></tbody>
+              </table>
+            </div>
+          </div>
+
+          <!-- 子視圖 C：補助案及代辦經費總覽 -->
+          <div id="dash-subsidy" class="dash-subpanel hidden p-4 sm:p-5 space-y-5">
+            <div id="subsidyGroupsContainer" class="space-y-5"></div>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- 分頁 2：➕ 新增／修改簽付資料 (tab-form) -->
+      <!-- =============================================================== -->
+      <section id="tab-form" class="tab-panel hidden">
+        <form id="voucherForm" class="space-y-6" novalidate>
+          <!-- 編輯模式提示橫幅 -->
+          <div id="editModeBanner" class="hidden p-4 rounded-xl bg-amber-50 border border-amber-300 flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <div class="font-bold text-amber-900 text-sm sm:text-base">
+                ✏️ 正在修改待審核簽付單：<span id="editingVoucherCodeText" class="font-mono text-amber-800 underline"></span>
+              </div>
+              <div class="text-xs text-amber-700 mt-0.5">您可以修改共用資訊、調整受款人資料，或增減同單受款人明細。</div>
+            </div>
+            <button type="button" id="cancelEditModeBtn" class="px-3.5 py-1.5 rounded-lg bg-white border border-amber-400 text-amber-900 text-sm font-semibold hover:bg-amber-100">
+              取消修改（切回新增模式）
+            </button>
+          </div>
+
+          <!-- 區塊 1：動支單基本與經費資訊 -->
+          <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6">
+            <div class="flex flex-wrap items-center justify-between pb-3 mb-4 border-b border-slate-200 gap-2">
+              <h2 class="text-lg font-bold text-slate-800">1. 動支基本與經費科目設定</h2>
+              <button type="button" id="resetVoucherFormBtn" class="text-xs font-semibold text-slate-500 hover:text-red-600 px-2.5 py-1 rounded border border-slate-200 hover:border-red-200">
+                清空重填
+              </button>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
+              <!-- 建立者 (F欄) - 自動帶入登入者姓名，保留代KEY修改彈性 -->
+              <div class="md:col-span-4 relative">
+                <label for="f_creator" class="form-label flex items-center justify-between">
+                  <span>建立者 (F欄) <span class="text-red-500">*</span></span>
+                  <button type="button" id="restoreSelfCreatorBtn" class="text-xs text-blue-600 hover:underline font-normal">↺ 設回本人</button>
+                </label>
+                <div class="relative" id="creatorComboWrap">
+                  <input type="text" id="f_creator" class="form-input pr-8" placeholder="自動帶入登入者，可改選代KEY同仁" autocomplete="off" />
+                  <button type="button" id="toggleCreatorListBtn" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600">▼</button>
+                  <div id="creatorDropdown" class="combo-dropdown hidden"></div>
+                </div>
+                <p class="text-[11px] text-slate-500 mt-1">預設帶入您的登入姓名，若為代 KEY 可直接點選或輸入其他同仁姓名。</p>
+              </div>
+
+              <!-- 動支方式 (E欄) -->
+              <div class="md:col-span-4">
+                <label for="f_method" class="form-label">動支方式 (E欄) <span class="text-red-500">*</span></label>
+                <select id="f_method" class="form-select"></select>
+                <div id="methodQuickPills" class="flex flex-wrap gap-1.5 mt-1.5"></div>
+              </div>
+
+              <!-- 建檔日期預覽 (B欄) -->
+              <div class="md:col-span-4">
+                <label class="form-label">建檔日期 (B欄)</label>
+                <input type="text" id="f_createDatePreview" class="form-input bg-slate-50 text-slate-600 cursor-not-allowed" readonly />
+                <p class="text-[11px] text-slate-500 mt-1">送出動支單日期 (C欄) 由審核者後續於「審核作業」核准填入。</p>
+              </div>
+
+              <!-- 經費來源 (D欄) -->
+              <div class="md:col-span-6 relative">
+                <label for="f_source" class="form-label flex items-center justify-between">
+                  <span>經費來源／專案計畫 (D欄)</span>
+                  <button type="button" id="clearSourceBtn" class="text-xs text-slate-400 hover:text-slate-600 font-normal">清除</button>
+                </label>
+                <div class="relative" id="sourceComboWrap">
+                  <input type="text" id="f_source" class="form-input pr-8" placeholder="輸入關鍵字搜尋專案計畫（如：城市灶咖、多元...）" autocomplete="off" />
+                  <button type="button" id="toggleSourceListBtn" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600">▼</button>
+                  <div id="sourceDropdown" class="combo-dropdown hidden"></div>
+                </div>
+                <!-- 即時專案餘額提示卡 -->
+                <div id="projectBalanceHint" class="hidden mt-2 p-3 rounded-lg border text-xs space-y-1.5"></div>
+              </div>
+
+              <!-- 簽證號科目 (G欄) -->
+              <div class="md:col-span-6 relative">
+                <label for="f_voucherBase" class="form-label flex items-center justify-between">
+                  <span>簽證號科目 (G欄) <span class="text-red-500">*</span></span>
+                  <button type="button" id="clearVoucherBaseBtn" class="text-xs text-slate-400 hover:text-slate-600 font-normal">清除</button>
+                </label>
+                <div class="relative" id="voucherComboWrap">
+                  <input type="text" id="f_voucherBaseDisplay" class="form-input pr-8" placeholder="輸入末 3 碼（如 139、234）或用途關鍵字（如 鐘點費）..." autocomplete="off" />
+                  <input type="hidden" id="f_voucherBaseCode" />
+                  <button type="button" id="toggleVoucherListBtn" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600">▼</button>
+                  <div id="voucherDropdown" class="combo-dropdown hidden"></div>
+                </div>
+                <!-- 即時科目餘額與預計自動配號提示卡 -->
+                <div id="subjectBalanceHint" class="hidden mt-2 p-3 rounded-lg border text-xs space-y-1"></div>
+              </div>
+
+              <!-- 摘要 / 用途說明 (H欄) -->
+              <div class="md:col-span-12">
+                <label for="f_summary" class="form-label">摘要（支出用途明細，H欄） <span class="text-red-500">*</span></label>
+                <input type="text" id="f_summary" class="form-input" placeholder="請輸入具體事由與品項，例如：五感置物櫃鑰匙複製（系統於動支單會自動加上科目用途說明前綴）" />
+                <div id="purposeFullPreview" class="mt-1.5 text-xs text-slate-600 bg-slate-50 px-3 py-2 rounded-lg border border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <span>📄 動支單「用途說明 (N5)」呈現預覽：<strong id="purposePreviewText" class="text-blue-800">-</strong></span>
+                  <button type="button" id="stripDuplicatePrefixBtn" class="hidden text-xs px-2 py-0.5 rounded bg-amber-100 text-amber-800 hover:bg-amber-200 font-semibold">移除重複前綴</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 區塊 2：受款人明細清單 (支援單一與同單多受款人) -->
+          <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6">
+            <div class="flex flex-wrap items-center justify-between pb-3 mb-4 border-b border-slate-200 gap-3">
+              <div>
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                  <span>2. 受款人明細資料</span>
+                  <span id="payeeCountPill" class="px-2.5 py-0.5 text-xs rounded-full bg-blue-100 text-blue-800 font-semibold">1 位受款人</span>
+                </h2>
+                <p class="text-xs text-slate-500 mt-0.5">同一張動支單若有多位講師或受款人，請點選右方「＋ 新增同案受款人」，系統將共用同一組 18 碼簽付號並自動加總簽證號總額 (AE欄)。</p>
+              </div>
+              <div class="flex items-center gap-3">
+                <div class="text-right">
+                  <div class="text-[11px] text-slate-500">本單簽證號總額 (AE欄)</div>
+                  <div id="formTotalAmountDisplay" class="text-xl font-bold text-blue-700">NT$ 0</div>
+                </div>
+                <button type="button" id="addPayeeCardBtn" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm inline-flex items-center gap-1">
+                  ＋ 新增同案受款人
+                </button>
+              </div>
+            </div>
+
+            <!-- 超支即時警示列 -->
+            <div id="overBudgetWarningBox" class="hidden mb-4 p-3 rounded-lg bg-red-50 border border-red-200 text-xs text-red-800 font-medium"></div>
+
+            <!-- 動態受款人卡片容器 -->
+            <div id="payeesContainer" class="space-y-4"></div>
+
+            <!-- 底部新增按鈕與送出區 -->
+            <div class="mt-6 pt-4 border-t border-slate-200 flex flex-wrap items-center justify-between gap-3">
+              <button type="button" id="addPayeeCardBottomBtn" class="px-3.5 py-2 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-sm font-semibold">
+                ＋ 再新增一位同案受款人
+              </button>
+
+              <div class="flex items-center gap-3">
+                <button type="submit" id="submitVoucherBtn" class="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm sm:text-base shadow-md inline-flex items-center gap-2">
+                  <span id="submitVoucherBtnText">💾 確認送出並寫入試算表</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </form>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- 分頁 3：🔍 簽付紀錄查詢 (tab-records) -->
+      <!-- =============================================================== -->
+      <section id="tab-records" class="tab-panel hidden space-y-4">
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4 sm:p-5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            <div>
+              <label class="form-label text-xs">審核鎖定狀態</label>
+              <select id="recFilterStatus" class="form-select">
+                <option value="ALL">全部狀態</option>
+                <option value="PENDING">⏳ 待審核（可修改/刪除）</option>
+                <option value="APPROVED">🔒 已審核鎖定（唯讀）</option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label text-xs">建立者</label>
+              <select id="recFilterCreator" class="form-select">
+                <option value="">全部同仁</option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label text-xs">經費來源</label>
+              <select id="recFilterSource" class="form-select">
+                <option value="">全部經費來源</option>
+              </select>
+            </div>
+            <div>
+              <label class="form-label text-xs">動支方式</label>
+              <select id="recFilterMethod" class="form-select">
+                <option value="">全部方式</option>
+              </select>
+            </div>
+            <div class="lg:col-span-2">
+              <label class="form-label text-xs">關鍵字搜尋（簽證號、摘要、受款人）</label>
+              <div class="flex gap-2">
+                <input type="text" id="recFilterKeyword" class="form-input" placeholder="例如：139056、234、鑰匙、鄭羽雯..." />
+                <button type="button" id="recResetFilterBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-600 hover:bg-slate-100 whitespace-nowrap">重置</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600">
+            <div>
+              符合條件共 <strong id="recSummaryCount" class="text-slate-900">0</strong> 張動支單（<strong id="recSummaryRowCount">0</strong> 筆受款明細），合計金額 <strong id="recSummaryAmount" class="text-blue-700">NT$ 0</strong>
+            </div>
+            <div class="flex items-center gap-2">
+              <button type="button" id="filterMyRecordsQuickBtn" class="px-2.5 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold">🙋 僅看本人建立</button>
+              <button type="button" id="exportCsvBtn" class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-semibold border border-emerald-200">📥 匯出篩選結果 CSV</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 紀錄列表表格 -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-sm border-collapse">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200 text-left">
+                  <th class="py-3 px-3 whitespace-nowrap">狀態 / 日期</th>
+                  <th class="py-3 px-3 whitespace-nowrap">簽證號 (G欄)</th>
+                  <th class="py-3 px-3">經費來源 / 摘要(用途)</th>
+                  <th class="py-3 px-3">受款人</th>
+                  <th class="py-3 px-3 text-right whitespace-nowrap">簽證號總額</th>
+                  <th class="py-3 px-3 whitespace-nowrap">建立者</th>
+                  <th class="py-3 px-3 text-center whitespace-nowrap">操作</th>
+                </tr>
+              </thead>
+              <tbody id="recordsTbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+          <!-- 分頁控制 -->
+          <div id="recordsPagination" class="p-3 bg-slate-50 border-t border-slate-200 flex items-center justify-between text-xs text-slate-600"></div>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- 分頁 4：✅ 審核作業專區 (tab-approval) -->
+      <!-- =============================================================== -->
+      <section id="tab-approval" class="tab-panel hidden space-y-4">
+        <!-- 權限提示與批次核准操作列 -->
+        <div id="approvalActionCard" class="bg-white rounded-xl shadow-sm border border-slate-200 p-5">
+          <div class="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                <span>✅ 待審核簽付單核准作業（押上「送出動支單日期」C欄）</span>
+              </h2>
+              <p class="text-xs text-slate-500 mt-1">
+                ⚠️ 注意：一旦核准押上「送出動支單日期」，該筆簽付單即計入對應月份實支，並<strong class="text-red-600">永久鎖定為唯讀（僅可搜尋檢視，不可修改或刪除）</strong>。
+              </p>
+            </div>
+
+            <!-- 審核者操作面板 -->
+            <div id="reviewerControlsBox" class="flex flex-wrap items-end gap-3 bg-emerald-50/70 p-3.5 rounded-xl border border-emerald-200">
+              <div>
+                <label for="approveSendDateInput" class="form-label text-xs text-emerald-900">送出動支單日期 (C欄)</label>
+                <input type="date" id="approveSendDateInput" class="form-input !py-1.5 text-sm" />
+                <div id="approveRocPreview" class="text-[11px] text-emerald-700 mt-0.5 font-medium"></div>
+              </div>
+              <button type="button" id="batchApproveBtn" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-sm shadow-sm disabled:opacity-50">
+                ✅ 核准已勾選案件 (<span id="selectedApproveCount">0</span>)
+              </button>
+            </div>
+
+            <!-- 一般同仁唯讀提示 -->
+            <div id="nonReviewerNoticeBox" class="hidden p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-800 font-medium">
+              🔒 您目前的系統角色為「一般同仁」，可在此檢視待審核進度；核准押日功能僅限「審核者／管理員」操作。
+            </div>
+          </div>
+        </div>
+
+        <!-- 待審核列表 -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-sm border-collapse">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200 text-left">
+                  <th class="py-3 px-3 w-10 text-center">
+                    <input type="checkbox" id="selectAllPendingCheckbox" class="w-4 h-4 rounded border-slate-300 text-emerald-600" />
+                  </th>
+                  <th class="py-3 px-3 whitespace-nowrap">建檔日期 / 建立者</th>
+                  <th class="py-3 px-3 whitespace-nowrap">簽證號 / 動支方式</th>
+                  <th class="py-3 px-3">經費來源 / 摘要(用途)</th>
+                  <th class="py-3 px-3">受款人明細</th>
+                  <th class="py-3 px-3 text-right whitespace-nowrap">簽證號總額</th>
+                  <th class="py-3 px-3 text-center whitespace-nowrap">操作</th>
+                </tr>
+              </thead>
+              <tbody id="approvalTbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- Modal A：簽付單完整詳情檢視 (#detailModal) -->
+  <!-- ===================================================================== -->
+  <div id="detailModal" class="modal-backdrop">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <div>
+          <h3 class="text-lg font-bold text-slate-800" id="detailModalTitle">簽付單詳細資料</h3>
+          <p class="text-xs text-slate-500" id="detailModalSubtitle"></p>
+        </div>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="detailModal">&times;</button>
+      </div>
+      <div id="detailModalBody" class="p-6 overflow-y-auto space-y-4 text-sm"></div>
+      <div id="detailModalFooter" class="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap justify-between items-center gap-2"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- Modal B：🖨️ 動支單列印預覽與試算表個人動支單連動 (#printModal) -->
+  <!-- ===================================================================== -->
+  <div id="printModal" class="modal-backdrop">
+    <div id="printModalCard" class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+      <!-- 控制列 (列印時隱藏) -->
+      <div class="no-print px-6 py-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h3 class="text-lg font-bold text-slate-800">🖨️ 經費動支單預覽與試算表連動</h3>
+          <p class="text-xs text-slate-500">可直接列印 A4 動支單（含多受款人自動附表），或一鍵將簽證號帶入您的試算表「動支單」分頁</p>
+        </div>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="printModal">&times;</button>
+      </div>
+
+      <!-- 試算表同步工具列 (列印時隱藏) -->
+      <div class="no-print px-6 py-3 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-3">
+        <div class="flex flex-wrap items-center gap-2">
+          <label for="syncTargetSheetSelect" class="text-xs font-bold text-blue-900">帶入試算表分頁：</label>
+          <select id="syncTargetSheetSelect" class="form-select !w-auto !py-1 text-xs font-semibold"></select>
+          <button type="button" id="syncToSheetBtn" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm">
+            📤 寫入分頁 O2 儲存格
+          </button>
+          <a id="syncedSheetOpenLink" href="#" target="_blank" rel="noopener" class="hidden px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
+            開啟該動支單分頁列印 ↗
+          </a>
+        </div>
+        <button type="button" id="triggerBrowserPrintBtn" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-sm">
+          🖨️ 直接列印 A4 動支單
+        </button>
+      </div>
+
+      <!-- A4 列印版面預覽區 -->
+      <div id="printAreaContainer" class="p-6 overflow-y-auto bg-slate-100">
+        <div id="printSheetPaper" class="voucher-print-sheet max-w-[190mm] mx-auto bg-white p-6 shadow-sm"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- Modal C：⚙️ 系統連線參數設定 (#settingsModal) -->
+  <!-- ===================================================================== -->
+  <div id="settingsModal" class="modal-backdrop">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
+        <h3 class="text-lg font-bold text-slate-800">⚙️ 系統連線參數設定</h3>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="settingsModal">&times;</button>
+      </div>
+      <div class="p-6 space-y-4 text-sm">
+        <p class="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-200">
+          正式上線至 GitHub Pages 時，建議直接將以下兩項參數寫入專案中的 <code class="font-mono text-blue-700">config.js</code>，所有同仁打開網頁即可直接登入免設定。
+        </p>
+        <div>
+          <label for="cfgGasUrlInput" class="form-label">GAS 網頁應用程式網址 (Web App URL)</label>
+          <input type="url" id="cfgGasUrlInput" class="form-input font-mono text-xs" placeholder="https://script.google.com/macros/s/AKfycb.../exec" />
+        </div>
+        <div>
+          <label for="cfgClientIdInput" class="form-label">Google OAuth 2.0 Client ID</label>
+          <input type="text" id="cfgClientIdInput" class="form-input font-mono text-xs" placeholder="1234567890-abcdefg.apps.googleusercontent.com" />
+        </div>
+      </div>
+      <div class="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
+        <button type="button" id="clearLocalCfgBtn" class="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-600 hover:bg-slate-100">恢復採用 config.js 預設值</button>
+        <button type="button" id="saveLocalCfgBtn" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">儲存並重新載入</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./config.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
