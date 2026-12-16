@@ -122,8 +122,8 @@
       background: transparent;
     }
     .a4-print-page {
-      width: 190mm;
-      min-height: 276mm;
+      width: 192mm;
+      min-height: 268mm;
       background: #fff;
       margin: 0 auto 16px auto;
       padding: 0;
@@ -135,7 +135,9 @@
       color: #000;
     }
     .a4-print-page.a4-fixed-page {
-      height: 276mm;
+      height: 268mm;
+      max-height: 268mm;
+      overflow: hidden;
     }
     .vp-table {
       width: 100%;
@@ -144,24 +146,24 @@
     }
     .vp-table td, .vp-table th {
       border: 1px solid #000;
-      padding: 1mm 1.5mm;
+      padding: 0.8mm 1.4mm;
       font-size: 10pt;
-      line-height: 1.25;
+      line-height: 1.2;
       vertical-align: middle;
       word-break: break-word;
       box-sizing: border-box;
     }
     .vp-box-outer {
-      border: 1.5px solid #000;
+      border: 2px solid #000;
     }
     .vp-table-outer {
-      border: 1.5px solid #000;
+      border: 2px solid #000;
     }
 
     @media print {
       @page {
         size: A4 portrait;
-        margin: 9mm 10mm 8mm 10mm;
+        margin: 7mm 9mm 7mm 9mm;
       }
       html, body {
         background: #fff !important;
@@ -172,7 +174,7 @@
         -webkit-print-color-adjust: exact;
         print-color-adjust: exact;
       }
-      #authView, #appView, #detailModal, #settingsModal, #toastContainer, .no-print {
+      #authView, #appView, #detailModal, #toastContainer, .no-print {
         display: none !important;
       }
       #printModal {
@@ -190,13 +192,16 @@
         border: none !important;
         border-radius: 0 !important;
         width: 100% !important;
+        height: auto !important;
         max-width: none !important;
         max-height: none !important;
         overflow: visible !important;
         padding: 0 !important;
         margin: 0 !important;
+        display: block !important;
       }
       #printAreaContainer {
+        display: block !important;
         padding: 0 !important;
         margin: 0 !important;
         overflow: visible !important;
@@ -217,8 +222,10 @@
         break-after: page;
       }
       .a4-print-page.a4-fixed-page {
-        height: 276mm !important;
-        min-height: 276mm !important;
+        height: 268mm !important;
+        min-height: 268mm !important;
+        max-height: 268mm !important;
+        overflow: hidden !important;
       }
       .a4-print-page:last-child {
         page-break-after: auto;
@@ -237,22 +244,11 @@
   <!-- ===================================================================== -->
   <div id="authView" class="min-h-screen flex flex-col items-center justify-center p-4 bg-gradient-to-br from-slate-100 via-blue-50 to-indigo-100">
     <div class="w-full max-w-md bg-white rounded-2xl shadow-xl border border-slate-200 p-8 text-center relative">
-      <button type="button" id="openSettingsBtnAuth" class="absolute top-4 right-4 text-slate-400 hover:text-slate-700 text-sm flex items-center gap-1 px-2 py-1 rounded hover:bg-slate-100" title="連線參數設定">
-        ⚙️ 設定
-      </button>
-
       <div class="w-14 h-14 mx-auto mb-4 rounded-2xl bg-blue-600 text-white flex items-center justify-center text-2xl font-bold shadow-md">
         圖
       </div>
       <h1 id="authSystemTitle" class="text-2xl font-bold text-slate-800 mb-1">2026 南市圖推廣組經費控管系統</h1>
       <p class="text-sm text-slate-500 mb-6">臺南市立圖書館推廣服務組・簽付登打與經費預控平台</p>
-
-      <!-- 尚未設定 config 提示 -->
-      <div id="configMissingAlert" class="hidden mb-5 p-3.5 rounded-xl bg-amber-50 border border-amber-300 text-left text-xs text-amber-900">
-        <div class="font-bold mb-1">⚠️ 尚未完成系統連線設定</div>
-        <p class="mb-2">請在 <code class="bg-amber-100 px-1 rounded">config.js</code> 填入 GAS 部署網址與 Google Client ID，或點擊右上角「⚙️ 設定」直接填入測試。</p>
-        <button type="button" id="quickConfigBtn" class="px-3 py-1.5 bg-amber-600 hover:bg-amber-700 text-white rounded-lg font-semibold">立即填寫連線設定</button>
-      </div>
 
       <!-- 驗證載入中狀態 -->
       <div id="authLoadingBox" class="hidden py-4">
@@ -758,122 +754,118 @@
   </div>
 
   <!-- ===================================================================== -->
-  <!-- Modal B：🖨️ 動支單列印預覽與試算表個人動支單連動 (#printModal) -->
+  <!-- Modal B：🖨️ 動支單預覽、採購明細編輯與滿版 A4 列印 (#printModal) -->
   <!-- ===================================================================== -->
   <div id="printModal" class="modal-backdrop">
-    <div id="printModalCard" class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-5xl max-h-[94vh] flex flex-col overflow-hidden">
+    <div id="printModalCard" class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-[96vw] max-w-6xl h-[94vh] flex flex-col overflow-hidden">
       <!-- 控制列 (列印時隱藏) -->
-      <div class="no-print px-6 py-3.5 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
+      <div class="no-print flex-shrink-0 px-5 py-3 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h3 class="text-lg font-bold text-slate-800">🖨️ 採購(費用動支)申請單預覽與列印</h3>
-          <p class="text-xs text-slate-500">已採標準報表 ar415 滿版 A4 排版；可於下方鍵入採購品名明細（超過 7 項自動產生第 2 頁明細清單）</p>
+          <h3 class="text-base sm:text-lg font-bold text-slate-800">🖨️ 採購(費用動支)申請單預覽與列印</h3>
+          <p class="text-xs text-slate-500">標準報表 ar415 滿版 A4 格式；若採購明細超過 7 項將自動於第 2 頁建立採購明細清單</p>
         </div>
         <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="printModal">&times;</button>
       </div>
 
-      <!-- 試算表同步工具列 (列印時隱藏) -->
-      <div class="no-print px-6 py-2.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-3">
+      <!-- 工具列：模式切換 ＋ 快捷帶入 ＋ 直接列印 (列印時隱藏) -->
+      <div class="no-print flex-shrink-0 px-5 py-2.5 bg-blue-50 border-b border-blue-200 flex flex-wrap items-center justify-between gap-2.5">
         <div class="flex flex-wrap items-center gap-2">
-          <label for="syncTargetSheetSelect" class="text-xs font-bold text-blue-900">帶入試算表分頁：</label>
-          <select id="syncTargetSheetSelect" class="form-select !w-auto !py-1 text-xs font-semibold"></select>
-          <button type="button" id="syncToSheetBtn" class="px-3 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm">
-            📤 寫入分頁 O2 儲存格
+          <div class="inline-flex rounded-lg bg-white border border-blue-200 p-0.5 shadow-sm">
+            <button type="button" id="printTabPreviewBtn" class="px-3 py-1.5 rounded-md text-xs font-bold bg-blue-600 text-white">
+              🖨️ A4 列印預覽
+            </button>
+            <button type="button" id="printTabEditorBtn" class="px-3 py-1.5 rounded-md text-xs font-bold text-slate-700 hover:bg-slate-100">
+              📝 鍵入／編輯採購明細 <span id="purchaseTabCountBadge" class="ml-1 px-1.5 py-0.2 rounded-full bg-slate-200 text-slate-700">0</span>
+            </button>
+          </div>
+
+          <span class="hidden sm:inline text-slate-300">|</span>
+          <span class="text-xs font-bold text-blue-900">快捷帶入：</span>
+          <button type="button" id="quickFillItemFromSummaryBtn" class="px-2.5 py-1.5 rounded-lg bg-white border border-blue-300 hover:bg-blue-100 text-blue-800 text-xs font-bold shadow-sm">
+            ✨ 以摘要帶入
           </button>
-          <a id="syncedSheetOpenLink" href="#" target="_blank" rel="noopener" class="hidden px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
-            開啟該動支單分頁列印 ↗
-          </a>
+          <button type="button" id="quickFillReceiptDetailBtn" class="px-2.5 py-1.5 rounded-lg bg-white border border-emerald-300 hover:bg-emerald-50 text-emerald-800 text-xs font-bold shadow-sm">
+            📄 詳如單據明細
+          </button>
+          <button type="button" id="quickFillAttachDetailBtn" class="px-2.5 py-1.5 rounded-lg bg-white border border-indigo-300 hover:bg-indigo-50 text-indigo-800 text-xs font-bold shadow-sm">
+            📎 詳如附件明細
+          </button>
+          <button type="button" id="clearPurchaseItemsBtn" class="px-2 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-red-50 hover:text-red-700 text-slate-600 text-xs font-semibold">
+            🗑️ 清空
+          </button>
         </div>
-        <div class="flex items-center gap-2">
-          <button type="button" id="togglePurchaseEditorBtn" class="px-3 py-1.5 rounded-lg bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-bold">
-            📝 收合/展開採購明細輸入
-          </button>
-          <button type="button" id="triggerBrowserPrintBtn" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold shadow-sm">
-            🖨️ 直接列印 / 另存 A4 PDF
-          </button>
-        </div>
+
+        <button type="button" id="triggerBrowserPrintBtn" class="px-4 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-900 text-white text-xs sm:text-sm font-bold shadow-sm">
+          🖨️ 直接列印 / 另存 A4 PDF
+        </button>
       </div>
 
-      <!-- 採購明細與補充欄位編輯區 (列印時隱藏) -->
-      <div id="purchaseEditorPanel" class="no-print px-6 py-3 bg-amber-50/60 border-b border-amber-200 max-h-[34vh] overflow-y-auto space-y-2.5">
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <div class="flex flex-wrap items-center gap-2 text-xs">
-            <span class="font-bold text-slate-800">📦 採購品名明細輸入</span>
-            <span id="purchaseItemsStatusBadge" class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-semibold">0 項（第 1 頁上限 7 項）</span>
-            <span id="purchaseItemsSumBadge" class="px-2 py-0.5 rounded-full bg-blue-100 text-blue-800 font-semibold">明細合計：$0</span>
+      <!-- 寬敞版採購明細與補充欄位編輯區 (列印時隱藏；切換分頁時佔滿整個主視窗) -->
+      <div id="purchaseEditorPanel" class="no-print hidden flex-1 overflow-y-auto p-5 sm:p-6 bg-slate-50 space-y-4">
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div class="flex flex-wrap items-center gap-2 text-xs sm:text-sm">
+              <span class="font-bold text-slate-800">📦 採購品名明細表（寬敞編輯模式）</span>
+              <span id="purchaseItemsStatusBadge" class="px-2.5 py-0.5 rounded-full bg-slate-200 text-slate-700 text-xs font-semibold">0 項（第 1 頁上限 7 項）</span>
+              <span id="purchaseItemsSumBadge" class="px-2.5 py-0.5 rounded-full bg-blue-100 text-blue-800 text-xs font-semibold">明細合計：$0</span>
+            </div>
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="addPurchaseItemBtn" class="px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm">
+                ＋ 新增品項列
+              </button>
+              <button type="button" id="applyAndPreviewPrintBtn" class="px-3.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-sm">
+                👁️ 查看 A4 列印預覽 ➔
+              </button>
+            </div>
           </div>
-          <div class="flex flex-wrap items-center gap-1.5">
-            <button type="button" id="quickFillItemFromSummaryBtn" class="px-2.5 py-1 rounded bg-white border border-slate-300 hover:bg-slate-100 text-slate-700 text-xs font-semibold">
-              ✨ 以摘要帶入 1 筆
-            </button>
-            <button type="button" id="addPurchaseItemBtn" class="px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold">
-              ＋ 新增品項
-            </button>
-            <button type="button" id="savePurchaseDetailsBtn" class="px-3 py-1 rounded bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-sm">
-              💾 儲存明細至試算表
-            </button>
-          </div>
-        </div>
 
-        <div class="overflow-x-auto bg-white rounded-lg border border-slate-200">
-          <table class="min-w-full text-xs">
-            <thead>
-              <tr class="bg-slate-100 text-slate-600 border-b border-slate-200 text-left">
-                <th class="py-1.5 px-2 w-8 text-center">#</th>
-                <th class="py-1.5 px-2 min-w-[140px]">採購品名</th>
-                <th class="py-1.5 px-2 min-w-[90px]">規格(樣式)</th>
-                <th class="py-1.5 px-2 w-20">數量</th>
-                <th class="py-1.5 px-2 w-16">單位</th>
-                <th class="py-1.5 px-2 w-24">單價</th>
-                <th class="py-1.5 px-2 w-24">總額</th>
-                <th class="py-1.5 px-2 min-w-[80px]">備註</th>
-                <th class="py-1.5 px-2 w-10 text-center">刪</th>
-              </tr>
-            </thead>
-            <tbody id="purchaseItemsEditorTbody" class="divide-y divide-slate-100"></tbody>
-          </table>
+          <div class="overflow-x-auto rounded-lg border border-slate-200">
+            <table class="min-w-full text-sm">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200 text-left text-xs">
+                  <th class="py-2.5 px-2.5 w-10 text-center">#</th>
+                  <th class="py-2.5 px-2.5 min-w-[200px]">採購品名</th>
+                  <th class="py-2.5 px-2.5 min-w-[130px]">規格(樣式)</th>
+                  <th class="py-2.5 px-2.5 w-24">數量</th>
+                  <th class="py-2.5 px-2.5 w-20">單位</th>
+                  <th class="py-2.5 px-2.5 w-28">單價</th>
+                  <th class="py-2.5 px-2.5 w-28">總額</th>
+                  <th class="py-2.5 px-2.5 min-w-[110px]">備註</th>
+                  <th class="py-2.5 px-2.5 w-12 text-center">刪</th>
+                </tr>
+              </thead>
+              <tbody id="purchaseItemsEditorTbody" class="divide-y divide-slate-100 bg-white"></tbody>
+            </table>
+          </div>
         </div>
 
         <!-- 選填表單補充欄位 -->
-        <div class="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-          <input type="text" id="pd_reason" class="form-input !py-1 text-xs" placeholder="事由（選填，預設空白）" />
-          <input type="text" id="pd_evalDate" class="form-input !py-1 text-xs" placeholder="估辦日期（選填）" />
-          <input type="text" id="pd_deliveryDate" class="form-input !py-1 text-xs" placeholder="交貨日期（選填）" />
-          <input type="text" id="pd_deliveryPlace" class="form-input !py-1 text-xs" placeholder="交貨地點（選填）" />
+        <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
+          <div class="text-xs font-bold text-slate-700">📄 申請單補充欄位（選填，未填寫則維持空白手填）</div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label class="form-label text-xs">事由（左下角核章欄）</label>
+              <input type="text" id="pd_reason" class="form-input" placeholder="例如：辦理推廣活動需要" />
+            </div>
+            <div>
+              <label class="form-label text-xs">估辦日期</label>
+              <input type="text" id="pd_evalDate" class="form-input" placeholder="例如：115年12月16日" />
+            </div>
+            <div>
+              <label class="form-label text-xs">交貨日期</label>
+              <input type="text" id="pd_deliveryDate" class="form-input" placeholder="例如：115年12月20日" />
+            </div>
+            <div>
+              <label class="form-label text-xs">交貨地點</label>
+              <input type="text" id="pd_deliveryPlace" class="form-input" placeholder="例如：臺南市立圖書館" />
+            </div>
+          </div>
         </div>
       </div>
 
       <!-- A4 列印版面預覽區 -->
       <div id="printAreaContainer" class="p-4 sm:p-6 overflow-y-auto bg-slate-200/80 flex-1">
         <div id="printSheetPaper" class="voucher-print-sheet"></div>
-      </div>
-    </div>
-  </div>
-
-  <!-- ===================================================================== -->
-  <!-- Modal C：⚙️ 系統連線參數設定 (#settingsModal) -->
-  <!-- ===================================================================== -->
-  <div id="settingsModal" class="modal-backdrop">
-    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden">
-      <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between bg-slate-50">
-        <h3 class="text-lg font-bold text-slate-800">⚙️ 系統連線參數設定</h3>
-        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="settingsModal">&times;</button>
-      </div>
-      <div class="p-6 space-y-4 text-sm">
-        <p class="text-xs text-slate-600 bg-slate-50 p-3 rounded-lg border border-slate-200">
-          正式上線至 GitHub Pages 時，建議直接將以下兩項參數寫入專案中的 <code class="font-mono text-blue-700">config.js</code>，所有同仁打開網頁即可直接登入免設定。
-        </p>
-        <div>
-          <label for="cfgGasUrlInput" class="form-label">GAS 網頁應用程式網址 (Web App URL)</label>
-          <input type="url" id="cfgGasUrlInput" class="form-input font-mono text-xs" placeholder="https://script.google.com/macros/s/AKfycb.../exec" />
-        </div>
-        <div>
-          <label for="cfgClientIdInput" class="form-label">Google OAuth 2.0 Client ID</label>
-          <input type="text" id="cfgClientIdInput" class="form-input font-mono text-xs" placeholder="1234567890-abcdefg.apps.googleusercontent.com" />
-        </div>
-      </div>
-      <div class="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex justify-end gap-2">
-        <button type="button" id="clearLocalCfgBtn" class="px-3.5 py-1.5 rounded-lg border border-slate-300 text-xs font-semibold text-slate-600 hover:bg-slate-100">恢復採用 config.js 預設值</button>
-        <button type="button" id="saveLocalCfgBtn" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold">儲存並重新載入</button>
       </div>
     </div>
   </div>
