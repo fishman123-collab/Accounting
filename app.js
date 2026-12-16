@@ -101,7 +101,8 @@
     recordsPageSize: 25,
     selectedPendingSet: {},
     currentPrintVoucher: null,
-    currentPrintDetails: { items: [], reason: '', evalDate: '', deliveryDate: '', deliveryPlace: '' }
+    currentPrintDetails: { items: [], reason: '', evalDate: '', deliveryDate: '', deliveryPlace: '' },
+    isBusy: false
   };
 
   // =========================================================================
@@ -481,22 +482,34 @@
     }
   }
 
+  function setActionOverlay(show, title, sub) {
+    state.isBusy = Boolean(show);
+    const ov = document.getElementById('actionLoadingOverlay');
+    const tEl = document.getElementById('actionLoadingTitle');
+    const sEl = document.getElementById('actionLoadingSub');
+    if (tEl && title) tEl.textContent = title;
+    if (sEl && sub) sEl.textContent = sub;
+    if (ov) ov.classList.toggle('hidden', !show);
+  }
+
   function applyInitialData(data) {
     if (data.user) {
       state.user = data.user;
       renderUserHeader();
     }
-    state.staffList = data.staffList || [];
-    state.expenseSources = data.expenseSources || [];
-    state.expenseMethods = data.expenseMethods || [];
-    state.voucherTypes = data.voucherTypes || [];
-    state.voucherTypeMap = {};
-    state.voucherTypes.forEach(function (vt) {
-      state.voucherTypeMap[vt.baseCode] = vt;
-      state.voucherTypeMap[vt.short3] = vt;
-    });
-    state.payees = data.payees || [];
-    state.printSheets = data.printSheets || [];
+    if (Array.isArray(data.staffList)) state.staffList = data.staffList;
+    if (Array.isArray(data.expenseSources)) state.expenseSources = data.expenseSources;
+    if (Array.isArray(data.expenseMethods)) state.expenseMethods = data.expenseMethods;
+    if (Array.isArray(data.voucherTypes)) {
+      state.voucherTypes = data.voucherTypes;
+      state.voucherTypeMap = {};
+      state.voucherTypes.forEach(function (vt) {
+        state.voucherTypeMap[vt.baseCode] = vt;
+        state.voucherTypeMap[vt.short3] = vt;
+      });
+    }
+    if (Array.isArray(data.payees)) state.payees = data.payees;
+    if (Array.isArray(data.printSheets)) state.printSheets = data.printSheets;
     state.records = data.records || [];
     state.vouchers = data.vouchers || [];
     state.nextSerialMap = data.nextSerialMap || {};
@@ -1664,11 +1677,17 @@
       });
     }
 
+    if (state.isBusy) return;
     const submitBtn = document.getElementById('submitVoucherBtn');
     const submitTxt = document.getElementById('submitVoucherBtnText');
     const origBtnLabel = submitTxt.textContent;
     submitBtn.disabled = true;
     submitTxt.textContent = '⏳ 正在安全寫入試算表...';
+    setActionOverlay(
+      true,
+      state.formMode === 'EDIT' ? '正在儲存修改內容...' : '正在寫入簽付資料並自動配號...',
+      '正在同步寫入試算表並重新計算專案餘額，請稍候（請勿重複點擊或關閉視窗）。'
+    );
 
     try {
       const action = state.formMode === 'EDIT' ? 'updateVoucher' : 'createVoucher';
@@ -1695,7 +1714,7 @@
       const savedCode = res.voucherCode;
       resetFormToCreate({ creator: creator, source: source, method: method });
 
-      // 儲存成功後可直接開啟該筆動支單預覽／同步對話框，方便緊接著列印動支單
+      // 儲存成功後可直接開啟該筆動支單預覽／列印對話框
       if (savedCode) {
         const createdVoucher = state.vouchers.find(function (v) { return v.voucherCode === savedCode; });
         if (createdVoucher) {
@@ -1707,6 +1726,7 @@
     } finally {
       submitBtn.disabled = false;
       submitTxt.textContent = origBtnLabel;
+      setActionOverlay(false);
     }
   }
 
@@ -1847,7 +1867,7 @@
   }
 
   async function handleDeleteVoucher(voucher) {
-    if (!voucher) return;
+    if (!voucher || state.isBusy) return;
     if (voucher.isApproved) {
       showToast('已審核鎖定之簽付單不可刪除！', 'error');
       return;
@@ -1855,7 +1875,16 @@
     const msg = '確定要刪除待審核簽付單「' + (voucher.voucherCode || '') + '」（摘要：' + voucher.summary + '，總額 $' + fmtMoney(voucher.totalAmount) + '）嗎？\n此動作會從試算表移除該筆待審核列。';
     if (!confirm(msg)) return;
 
-    setGlobalLoading(true, '正在刪除待審核簽付單...');
+    const modalDelBtn = document.getElementById('modalDeleteBtn');
+    if (modalDelBtn) {
+      modalDelBtn.disabled = true;
+      modalDelBtn.textContent = '⏳ 刪除中...';
+    }
+    setActionOverlay(
+      true,
+      '正在刪除簽付單：' + (voucher.voucherCode || ''),
+      '正在從 Google 試算表移除資料並重算專案餘額（約需 3～6 秒），請勿重複點擊或關閉視窗。'
+    );
     try {
       const res = await callGasApi('deleteVoucher', {
         voucherCode: voucher.voucherCode,
@@ -1871,7 +1900,11 @@
     } catch (err) {
       showToast('刪除連線失敗：' + err.message, 'error');
     } finally {
-      setGlobalLoading(false);
+      if (modalDelBtn) {
+        modalDelBtn.disabled = false;
+        modalDelBtn.textContent = '🗑️ 刪除';
+      }
+      setActionOverlay(false);
     }
   }
 
@@ -2000,7 +2033,12 @@
       '⚠️ 核准後案件將正式鎖定為唯讀（僅可搜尋檢視，不可再修改或刪除），並立即計入經費統計表當月實支。';
     if (!confirm(confirmMsg)) return;
 
-    setGlobalLoading(true, '正在寫入送出動支單日期並鎖定案件...');
+    if (state.isBusy) return;
+    setActionOverlay(
+      true,
+      '正在核准並押上送出動支單日期...',
+      '正在寫入「' + sendDate + '」並鎖定 ' + groupKeys.length + ' 張案件為唯讀，請稍候。'
+    );
     try {
       const res = await callGasApi('approveVouchers', {
         voucherCodes: groupKeys,
@@ -2016,7 +2054,7 @@
     } catch (err) {
       showToast('審核連線失敗：' + err.message, 'error');
     } finally {
-      setGlobalLoading(false);
+      setActionOverlay(false);
     }
   }
 
