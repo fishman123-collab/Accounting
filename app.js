@@ -1372,6 +1372,7 @@
     const initBank = (prefill && prefill.bankBranch) ? prefill.bankBranch : '';
     const initAccName = (prefill && prefill.accountName) ? prefill.accountName : '';
     const initAccNo = (prefill && prefill.accountNo) ? prefill.accountNo : '';
+    const initNoteType = (prefill && prefill.noteType) ? prefill.noteType : '統一發票';
 
     const card = document.createElement('div');
     card.id = cid;
@@ -1398,7 +1399,7 @@
 
       '<div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">' +
         '<!-- 是否有建檔? (K欄) -->' +
-        '<div class="md:col-span-5 relative py-profile-wrap">' +
+        '<div class="md:col-span-4 relative py-profile-wrap">' +
           '<label class="form-label">是否有建檔? (K欄) <span class="text-red-500">*</span></label>' +
           '<div class="relative">' +
             '<input type="text" class="form-input py-has-profile pr-8" value="' + esc(initHasProfile) + '" placeholder="輸入「否」、「郵局」或搜尋受款人代碼廠商..." autocomplete="off" />' +
@@ -1412,7 +1413,7 @@
         '</div>' +
 
         '<!-- 受款人名稱 / OOO代墊 (J欄) -->' +
-        '<div class="md:col-span-4">' +
+        '<div class="md:col-span-3">' +
           '<label class="form-label">受款人名稱 / OOO代墊 (J欄) <span class="text-red-500">*</span></label>' +
           '<input type="text" class="form-input py-name" value="' + esc(initPayeeName) + '" placeholder="姓名、公司全銜或 OOO代墊" />' +
         '</div>' +
@@ -1421,6 +1422,16 @@
         '<div class="md:col-span-3">' +
           '<label class="form-label">金額 (I欄，新臺幣) <span class="text-red-500">*</span></label>' +
           '<input type="number" min="1" step="1" class="form-input py-amount font-mono font-bold text-blue-800" value="' + esc(initAmount) + '" placeholder="請輸入正整數金額" />' +
+        '</div>' +
+
+        '<!-- 附記事項 (AH欄) -->' +
+        '<div class="md:col-span-2">' +
+          '<label class="form-label">附記事項 (AH欄)</label>' +
+          '<select class="form-select py-notetype">' +
+            '<option value="統一發票"' + (initNoteType === '統一發票' ? ' selected' : '') + '>統一發票</option>' +
+            '<option value="普通收據"' + (initNoteType === '普通收據' ? ' selected' : '') + '>普通收據</option>' +
+            '<option value="其他"' + (initNoteType === '其他' ? ' selected' : '') + '>其他</option>' +
+          '</select>' +
         '</div>' +
       '</div>' +
 
@@ -1810,6 +1821,7 @@
         ? (payeeName + '代墊')
         : payeeName;
       const accountNo = c.querySelector('.py-accno').value.replace(/[\s\-]/g, '').trim();
+      const noteType = (c.querySelector('.py-notetype') && c.querySelector('.py-notetype').value) || '統一發票';
 
       if (!payeeName) {
         showToast(idxLabel + '：請填寫「受款人名稱 / OOO代墊」。', 'error');
@@ -1842,6 +1854,7 @@
         hasProfile: hasProfile,
         payeeName: payeeName,
         amount: Math.round(amount),
+        noteType: noteType,
         taxOrId: taxOrId,
         phone: phone,
         payeeEmail: payeeEmail,
@@ -2381,6 +2394,7 @@
           '</div>' +
           '<div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600">' +
             '<div>是否有建檔：<strong class="text-slate-800">' + esc(p.hasProfile || '-') + '</strong></div>' +
+            '<div>附記事項：<strong class="text-indigo-700">' + esc(p.noteType || '統一發票') + '</strong></div>' +
             '<div>統編／身分證：<span class="font-mono">' + esc(p.taxOrId || '-') + '</span></div>' +
             '<div>銀行(分行)：<span>' + esc(p.bankBranch || '-') + '</span></div>' +
             '<div>帳號戶名 / 帳號：<span>' + esc(p.accountName || '-') + ' / <strong class="font-mono">' + esc(p.accountNo || '-') + '</strong></span></div>' +
@@ -2998,7 +3012,7 @@
       showToast('目前無符合條件的資料可匯出。', 'warn');
       return;
     }
-    const headers = ['序號', '審核狀態', '建檔日期', '送出動支單日期', '經費來源', '動支方式', '建立者', '簽證號', '摘要(用途)', '單筆金額', '簽證號總額', '受款人名稱', '是否有建檔?', '統編/身分證', '電話', '地址', '銀行(分行)', '帳號戶名', '帳號', 'Email'];
+    const headers = ['序號', '審核狀態', '建檔日期', '送出動支單日期', '經費來源', '動支方式', '建立者', '簽證號', '摘要(用途)', '單筆金額', '簽證號總額', '受款人名稱', '是否有建檔?', '附記事項', '統編/身分證', '電話', '地址', '銀行(分行)', '帳號戶名', '帳號', 'Email'];
     const csvRows = [headers];
 
     list.forEach(function (v) {
@@ -3017,6 +3031,7 @@
           v.totalAmount || 0,
           p.payeeName || '',
           p.hasProfile || '',
+          p.noteType || '統一發票',
           p.taxOrId || '',
           p.phone || '',
           p.address || '',
