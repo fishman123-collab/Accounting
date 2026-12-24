@@ -563,7 +563,10 @@
     });
     years.sort(function (a, b) { return (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0); });
 
-    const curYr = state.activeYear && years.indexOf(state.activeYear) !== -1 ? state.activeYear : years[0];
+    const curRocYr = String(new Date().getFullYear() - 1911);
+    const curYr = state.activeYear && years.indexOf(state.activeYear) !== -1
+      ? state.activeYear
+      : (years.indexOf(curRocYr) !== -1 ? curRocYr : years[0]);
     yrSel.innerHTML = years.map(function (y) {
       const hasArch = dbs.filter(function (x) { return x.year === y; }).every(function (x) { return x.status === '封存'; });
       return '<option value="' + esc(y) + '">' + esc(y) + '年度' + (hasArch ? '(封存)' : '') + '</option>';
@@ -595,13 +598,11 @@
     const ctx = state.activeContext;
     if (!ctx) { banner.classList.add('hidden'); return; }
 
-    const dbs = state.databases || [];
-    const activeYears = dbs.filter(function (x) { return x.status !== '封存'; }).map(function (x) { return parseInt(x.year, 10) || 0; });
-    const latestYear = activeYears.length > 0 ? String(Math.max.apply(null, activeYears)) : ctx.year;
+    const curRocYr = String(new Date().getFullYear() - 1911);
     const userDept = (state.user && state.user.defaultDept) || '推廣組';
     const notices = [];
     if (ctx.isArchived) notices.push('🔒 此年度已封存為唯讀');
-    else if (ctx.year !== latestYear) notices.push('📅 正在檢視非最新年度（' + ctx.year + ' 年度）');
+    else if (ctx.year !== curRocYr) notices.push('📅 正在檢視非當年度（' + ctx.year + ' 年度；目前為 ' + curRocYr + ' 年度）');
     if (ctx.dept !== userDept) notices.push('🏢 正在檢視其他組別：' + ctx.dept + '（仍可互寫，將記錄建立者／修改者）');
 
     if (notices.length === 0) {
@@ -1422,12 +1423,129 @@
   function addPmAllocRow(code3, amount) {
     const wrap = document.getElementById('pm_allocRows');
     if (!wrap) return;
+    const bo = state.budgetOverview;
+    const list = (bo && bo.controlSubjectCodes) || [];
+    const initObj = code3 ? list.find(function (c) { return c.code3 === String(code3).trim(); }) : null;
+    const initDisplay = initObj ? (initObj.code3 + ' ' + initObj.subjectName) : (code3 || '');
+
     const row = document.createElement('div');
     row.className = 'pm-alloc-row flex flex-wrap sm:flex-nowrap gap-2 items-center';
     row.innerHTML =
-      '<select class="form-select pm-code flex-1 text-xs">' + getCtrlSubjectOptionsHtml(code3 || '') + '</select>' +
+      '<div class="combo-wrap flex-1 min-w-[200px] relative">' +
+        '<input type="hidden" class="pm-code" value="' + esc(code3 || '') + '" />' +
+        '<div class="flex">' +
+          '<input type="text" class="form-input pm-code-input text-xs rounded-r-none border-r-0" autocomplete="off" placeholder="輸入 3 碼簽證號（如 135）或科目名稱..." value="' + esc(initDisplay) + '" />' +
+          '<button type="button" class="pm-code-toggle px-2.5 bg-slate-100 hover:bg-slate-200 border border-slate-300 rounded-r-lg text-slate-600 text-xs" title="展開全部科目">▾</button>' +
+        '</div>' +
+        '<div class="combo-dropdown pm-code-dd hidden"></div>' +
+      '</div>' +
       '<input type="number" class="form-input pm-amt w-36 text-xs font-mono" placeholder="' + (currentPmMode === 'EDIT' ? '增(+)或減(-)金額' : '匡列金額') + '" value="' + esc(amount !== undefined && amount !== null && amount !== '' ? amount : '') + '" />' +
       '<button type="button" class="pm-del-row px-2.5 py-2 rounded bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-700 text-xs font-bold">✕</button>';
+
+    const hiddenInp = row.querySelector('.pm-code');
+    const textInp = row.querySelector('.pm-code-input');
+    const dd = row.querySelector('.pm-code-dd');
+    const toggleBtn = row.querySelector('.pm-code-toggle');
+    let hiIdx = -1;
+
+    const getMatches = function (q) {
+      const nq = normText(q);
+      const filtered = list.filter(function (c) {
+        if (!nq) return true;
+        return normText(c.code3 + ' ' + c.subjectName + ' ' + (c.baseCode || '')).indexOf(nq) !== -1;
+      });
+      return filtered.slice(0, 60);
+    };
+
+    const pickItem = function (c) {
+      hiddenInp.value = c.code3;
+      textInp.value = c.code3 + ' ' + c.subjectName;
+      dd.classList.add('hidden');
+      hiIdx = -1;
+    };
+
+    const renderDd = function (q) {
+      const matches = getMatches(q);
+      if (matches.length === 0) {
+        dd.innerHTML = '<div class="px-3 py-2 text-xs text-slate-400">找不到相符的簽證號科目</div>';
+        dd.classList.remove('hidden');
+        hiIdx = -1;
+        return;
+      }
+      dd.innerHTML = matches.map(function (c, i) {
+        return '<div class="combo-item px-3 py-2 text-xs cursor-pointer hover:bg-blue-50 ' + (i === hiIdx ? 'bg-blue-100' : '') + '" data-code3="' + esc(c.code3) + '">' +
+          '<span class="font-mono font-bold text-blue-800 mr-1.5">' + esc(c.code3) + '</span>' +
+          '<span class="text-slate-800">' + esc(c.subjectName) + '</span>' +
+        '</div>';
+      }).join('');
+      dd.querySelectorAll('.combo-item').forEach(function (el) {
+        el.onmousedown = function (ev) {
+          ev.preventDefault();
+          const c3 = el.getAttribute('data-code3');
+          const found = list.find(function (x) { return x.code3 === c3; });
+          if (found) pickItem(found);
+        };
+      });
+      dd.classList.remove('hidden');
+    };
+
+    textInp.addEventListener('focus', function () {
+      renderDd(textInp.value === initDisplay ? '' : textInp.value);
+    });
+    textInp.addEventListener('input', function () {
+      hiddenInp.value = '';
+      hiIdx = -1;
+      renderDd(textInp.value);
+    });
+    textInp.addEventListener('keydown', function (ev) {
+      const items = dd.querySelectorAll('.combo-item');
+      if (ev.key === 'ArrowDown' && !dd.classList.contains('hidden') && items.length > 0) {
+        ev.preventDefault();
+        hiIdx = (hiIdx + 1) % items.length;
+        items.forEach(function (el, i) { el.classList.toggle('bg-blue-100', i === hiIdx); });
+        items[hiIdx].scrollIntoView({ block: 'nearest' });
+      } else if (ev.key === 'ArrowUp' && !dd.classList.contains('hidden') && items.length > 0) {
+        ev.preventDefault();
+        hiIdx = (hiIdx - 1 + items.length) % items.length;
+        items.forEach(function (el, i) { el.classList.toggle('bg-blue-100', i === hiIdx); });
+        items[hiIdx].scrollIntoView({ block: 'nearest' });
+      } else if (ev.key === 'Enter' && !dd.classList.contains('hidden')) {
+        ev.preventDefault();
+        const targetEl = (hiIdx >= 0 && items[hiIdx]) ? items[hiIdx] : items[0];
+        if (targetEl) {
+          const c3 = targetEl.getAttribute('data-code3');
+          const found = list.find(function (x) { return x.code3 === c3; });
+          if (found) pickItem(found);
+        }
+      } else if (ev.key === 'Escape') {
+        dd.classList.add('hidden');
+      }
+    });
+    textInp.addEventListener('blur', function () {
+      setTimeout(function () {
+        dd.classList.add('hidden');
+        if (!hiddenInp.value) {
+          const raw = textInp.value.trim();
+          const m = raw.match(/^(\d{3})\b/);
+          if (m) {
+            const exact = list.find(function (x) { return x.code3 === m[1]; });
+            if (exact) pickItem(exact);
+          } else if (raw) {
+            const ms = getMatches(raw);
+            if (ms.length === 1) pickItem(ms[0]);
+          }
+        }
+      }, 150);
+    });
+    toggleBtn.onclick = function () {
+      if (dd.classList.contains('hidden')) {
+        renderDd('');
+        textInp.focus();
+      } else {
+        dd.classList.add('hidden');
+      }
+    };
+
     row.querySelector('.pm-del-row').onclick = function () { row.remove(); };
     wrap.appendChild(row);
   }
@@ -1491,7 +1609,7 @@
   function addSubItemRow() {
     const wrap = document.getElementById('sub_itemRows');
     if (!wrap) return;
-    const yr = state.activeYear || '116';
+    const yr = state.activeYear || String(new Date().getFullYear() - 1911);
     const row = document.createElement('div');
     row.className = 'sub-item-row p-3 rounded-lg bg-slate-50 border border-slate-200 grid grid-cols-1 sm:grid-cols-12 gap-2 items-end';
     row.innerHTML =
@@ -1508,6 +1626,8 @@
 
   function openAddSubsidyModal() {
     document.getElementById('sub_groupName').value = '';
+    const autoSignChk = document.getElementById('sub_autoAddInitialSign');
+    if (autoSignChk) autoSignChk.checked = false;
     const wrap = document.getElementById('sub_itemRows');
     wrap.innerHTML = '';
     addSubItemRow();
@@ -4250,7 +4370,14 @@
         const reason = document.getElementById('pm_reason').value.trim();
         if (!projectName) { showToast('請填寫計畫名稱。', 'error'); return; }
         const rows = Array.from(document.querySelectorAll('#pm_allocRows .pm-alloc-row')).map(function (r) {
-          return { code3: r.querySelector('.pm-code').value.trim(), amt: Math.round(Number(r.querySelector('.pm-amt').value || 0)) };
+          let code3 = r.querySelector('.pm-code').value.trim();
+          if (!code3) {
+            const inp = r.querySelector('.pm-code-input');
+            const raw = inp ? inp.value.trim() : '';
+            const m = raw.match(/^(\d{3})\b/);
+            if (m) code3 = m[1];
+          }
+          return { code3: code3, amt: Math.round(Number(r.querySelector('.pm-amt').value || 0)) };
         }).filter(function (x) { return x.code3 && x.amt !== 0; });
 
         const btn = document.getElementById('pm_submitBtn');
@@ -4297,11 +4424,12 @@
         }).filter(function (x) { return x.baseCode && x.subjectName; });
         if (items.length === 0) { showToast('請至少填寫 1 筆簽證號與科目名稱。', 'error'); return; }
 
+        const autoAddInitialSign = Boolean(document.getElementById('sub_autoAddInitialSign') && document.getElementById('sub_autoAddInitialSign').checked);
         const btn = document.getElementById('sub_submitBtn');
         btn.disabled = true;
-        setActionOverlay(true, '📑 正在建立中央補助／代辦計畫...', '正在同步更新「經費統計表」、預控表欄位、簽證號對照表與加減簽...');
+        setActionOverlay(true, '📑 正在建立中央補助／代辦計畫...', autoAddInitialSign ? '正在同步更新「經費統計表」、預控表欄位、簽證號對照表與期初加減簽...' : '正在同步更新「經費統計表」、預控表欄位與簽證號對照表...');
         try {
-          const res = await callGasApi('addSubsidyGroup', { groupName: groupName, items: items });
+          const res = await callGasApi('addSubsidyGroup', { groupName: groupName, items: items, autoAddInitialSign: autoAddInitialSign });
           if (!res || !res.success) { showToast((res && res.error) || '建立失敗', 'error'); return; }
           if (res.data) applyInitialData(res.data);
           closeModal('addSubsidyModal');

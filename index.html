@@ -1283,7 +1283,7 @@
       <div class="px-6 py-4 border-b border-slate-200 bg-indigo-50 flex items-center justify-between">
         <div>
           <h3 class="text-lg font-bold text-indigo-950">📑 新增中央補助案／代辦經費群組</h3>
-          <p class="text-xs text-indigo-800 mt-0.5">自動於「經費統計表」下方建立區隔區塊、橫向擴充「組內經費及補助款預控」欄位，並同步寫入「簽證號對照表」與期初「加簽」。</p>
+          <p class="text-xs text-indigo-800 mt-0.5">自動於「經費統計表」下方建立區隔區塊、橫向擴充「組內經費及補助款預控」欄位，並同步寫入「簽證號對照表」。</p>
         </div>
         <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="addSubsidyModal">&times;</button>
       </div>
@@ -1298,6 +1298,15 @@
             <button type="button" id="sub_addRowBtn" class="px-2.5 py-1 rounded bg-indigo-100 hover:bg-indigo-200 text-indigo-900 text-xs font-bold">＋ 新增簽證號列</button>
           </div>
           <div id="sub_itemRows" class="space-y-2"></div>
+        </div>
+        <div class="p-3 rounded-lg bg-amber-50 border border-amber-200">
+          <label class="flex items-start gap-2 cursor-pointer text-xs text-amber-950">
+            <input type="checkbox" id="sub_autoAddInitialSign" class="mt-0.5 w-4 h-4 rounded border-amber-400 text-indigo-600 focus:ring-indigo-500" />
+            <span>
+              <strong class="block">同時於「加減簽」寫入期初核定預算加簽（比照市預算，E 欄從 0 起算）</strong>
+              <span class="text-amber-800 leading-relaxed">補助案預設不勾選：目前餘額 (E 欄) 直接由核定總預算 (AE 欄) 起算，不產生期初加簽紀錄；後續若有追加減仍可透過「加減簽」調整。</span>
+            </span>
+          </label>
         </div>
         <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
           <button type="button" class="close-modal-btn px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold" data-close="addSubsidyModal">取消</button>
