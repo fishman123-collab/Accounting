@@ -5494,6 +5494,23 @@
   // --- 第 8 項：🔄 小計畫內部經費勻用與紀錄查詢 ---
   // =========================================================================
 
+  function getSubjectTransferMeta(code3) {
+    const bo = state.budgetOverview;
+    const sbm = (bo && bo.subjectBalanceMap) || {};
+    const info = sbm[code3];
+    if (info && info.budgetDoor && info.fundType) {
+      return { budgetDoor: info.budgetDoor, fundType: info.fundType };
+    }
+    const vt = state.voucherTypeMap[code3] || {};
+    const txt = [info && info.doorCategory, info && info.subjectName, vt.category, vt.prefix].filter(Boolean).join(' ');
+    const budgetDoor = /(資本門|設備及投資|雜項設備|資訊軟硬體設備|機械設備|運輸設備|圖書儀器設備|房屋建築及設備|其他設備)/.test(txt) ? '資本門' : '經常門';
+    let fundType = '市預算';
+    if (txt.indexOf('配合款') !== -1) fundType = '配合款';
+    else if (txt.indexOf('補助款') !== -1) fundType = '補助款';
+    else if (txt.indexOf('代辦') !== -1) fundType = '代辦經費';
+    return { budgetDoor: budgetDoor, fundType: fundType };
+  }
+
   function openInternalTransferModal(projectName, prefillOpts) {
     const bo = state.budgetOverview;
     const proj = bo && bo.projectMap && bo.projectMap[projectName];
@@ -5509,6 +5526,12 @@
       showToast('此計畫目前無已匡列金額的科目可轉出。', 'warn');
       return;
     }
+    const canAddOutside = isReviewer();
+    if (!canAddOutside && proj.allocations.length < 2) {
+      showToast('此計畫僅有 1 個原簽呈科目，一般同仁不可新增其他簽證號進行勻用（如需新增科目請洽審核者或管理員）。', 'warn');
+      return;
+    }
+
     const opts = prefillOpts || {};
     state.currentTransferProject = proj;
     document.getElementById('it_projectNameText').textContent = proj.name;
@@ -5517,20 +5540,32 @@
 
     const fromSel = document.getElementById('it_fromCode3');
     fromSel.innerHTML = proj.allocations.map(function (a) {
-      return '<option value="' + esc(a.code3) + '">' + esc(a.code3 + ' ' + a.subjectName) + '（餘額 $' + fmtMoney(a.remaining) + ' / 匡列 $' + fmtMoney(a.allocated) + '）</option>';
+      const m = getSubjectTransferMeta(a.code3);
+      return '<option value="' + esc(a.code3) + '">' + esc('[' + m.budgetDoor + '/' + m.fundType + '] ' + a.code3 + ' ' + a.subjectName) + '（餘額 $' + fmtMoney(a.remaining) + ' / 匡列 $' + fmtMoney(a.allocated) + '）</option>';
     }).join('');
 
     const toSel = document.getElementById('it_toCode3');
-    const allSubs = (bo.controlSubjectCodes && bo.controlSubjectCodes.length > 0)
-      ? bo.controlSubjectCodes
-      : state.voucherTypes.map(function (vt) { return { code3: vt.short3, subjectName: vt.prefix || vt.category }; });
     const allocMap = {};
     proj.allocations.forEach(function (a) { allocMap[a.code3] = a; });
-    toSel.innerHTML = allSubs.map(function (s) {
-      const ex = allocMap[s.code3];
-      const tag = ex ? ('（本計畫目前 $' + fmtMoney(ex.allocated) + '）') : '（本計畫目前 $0）';
-      return '<option value="' + esc(s.code3) + '">' + esc(s.code3 + ' ' + s.subjectName) + tag + '</option>';
-    }).join('');
+
+    if (!canAddOutside) {
+      // 一般同仁：僅能於原簽呈已匡列科目間互轉
+      toSel.innerHTML = proj.allocations.map(function (a) {
+        const m = getSubjectTransferMeta(a.code3);
+        return '<option value="' + esc(a.code3) + '">' + esc('[' + m.budgetDoor + '/' + m.fundType + '] ' + a.code3 + ' ' + a.subjectName) + '（本計畫目前 $' + fmtMoney(a.allocated) + '）</option>';
+      }).join('');
+    } else {
+      // 管理員與審核者：可選擇同門別、同財源之其他簽證號
+      const allSubs = (bo.controlSubjectCodes && bo.controlSubjectCodes.length > 0)
+        ? bo.controlSubjectCodes
+        : state.voucherTypes.map(function (vt) { return { code3: vt.short3, subjectName: vt.prefix || vt.category }; });
+      toSel.innerHTML = allSubs.map(function (s) {
+        const m = getSubjectTransferMeta(s.code3);
+        const ex = allocMap[s.code3];
+        const tag = ex ? ('（本計畫目前 $' + fmtMoney(ex.allocated) + '）') : '（簽呈外 $0）';
+        return '<option value="' + esc(s.code3) + '">' + esc('[' + m.budgetDoor + '/' + m.fundType + '] ' + s.code3 + ' ' + s.subjectName) + tag + '</option>';
+      }).join('');
+    }
 
     if (opts.toCode3 && Array.from(toSel.options).some(function (o) { return o.value === opts.toCode3; })) {
       toSel.value = opts.toCode3;
@@ -5540,13 +5575,22 @@
       toSel.selectedIndex = 1;
     }
 
-    // 自動挑選非轉入科目且剩餘可用額度最高者作為預設轉出科目
+    // 自動挑選與目標轉入科目「同門別且同財源別」且剩餘可用額度最高者作為預設轉出科目
     const targetTo = toSel.value;
-    const candidates = proj.allocations
+    const targetMeta = getSubjectTransferMeta(targetTo);
+    const samePoolCandidates = proj.allocations
+      .filter(function (a) {
+        const m = getSubjectTransferMeta(a.code3);
+        return a.code3 !== targetTo && a.remaining > 0 && m.budgetDoor === targetMeta.budgetDoor && m.fundType === targetMeta.fundType;
+      })
+      .sort(function (a, b) { return b.remaining - a.remaining; });
+    const fallbackCandidates = proj.allocations
       .filter(function (a) { return a.code3 !== targetTo && a.remaining > 0; })
       .sort(function (a, b) { return b.remaining - a.remaining; });
-    if (candidates.length > 0) {
-      fromSel.value = candidates[0].code3;
+    if (samePoolCandidates.length > 0) {
+      fromSel.value = samePoolCandidates[0].code3;
+    } else if (fallbackCandidates.length > 0) {
+      fromSel.value = fallbackCandidates[0].code3;
     }
 
     document.getElementById('it_amount').value = (opts.amount && opts.amount > 0) ? String(Math.round(opts.amount)) : '';
@@ -5564,15 +5608,35 @@
     const amt = Math.round(Number(document.getElementById('it_amount').value || 0));
     const fromAlloc = (proj.allocations || []).find(function (a) { return a.code3 === fromCode; });
     const toAlloc = (proj.allocations || []).find(function (a) { return a.code3 === toCode; });
+    const fromMeta = getSubjectTransferMeta(fromCode);
+    const toMeta = getSubjectTransferMeta(toCode);
 
-    if (!amt || amt <= 0) {
-      box.classList.add('hidden');
-      return;
-    }
     if (fromCode === toCode) {
       box.className = 'mt-2 p-3 rounded-lg border text-xs bg-red-50 border-red-200 text-red-800';
       box.textContent = '⚠️ 轉出科目與轉入科目不可相同。';
       box.classList.remove('hidden');
+      return;
+    }
+    if (fromMeta.budgetDoor !== toMeta.budgetDoor) {
+      box.className = 'mt-2 p-3 rounded-lg border text-xs bg-red-50 border-red-300 text-red-900 font-semibold';
+      box.textContent = '⛔ 經常門與資本門不可互相勻用！（轉出 ' + fromCode + ' 為「' + fromMeta.budgetDoor + '」，轉入 ' + toCode + ' 為「' + toMeta.budgetDoor + '」）';
+      box.classList.remove('hidden');
+      return;
+    }
+    if (fromMeta.fundType !== toMeta.fundType) {
+      box.className = 'mt-2 p-3 rounded-lg border text-xs bg-red-50 border-red-300 text-red-900 font-semibold';
+      box.textContent = '⛔ 市預算、補助款、配合款與代辦經費不可互相勻用！（轉出 ' + fromCode + ' 為「' + fromMeta.fundType + '」，轉入 ' + toCode + ' 為「' + toMeta.fundType + '」）';
+      box.classList.remove('hidden');
+      return;
+    }
+    if (!isReviewer() && !toAlloc) {
+      box.className = 'mt-2 p-3 rounded-lg border text-xs bg-red-50 border-red-300 text-red-900 font-semibold';
+      box.textContent = '⛔ 一般同仁不可新增簽呈外之簽證號進行勻用（如需新增科目請洽審核者或管理員）。';
+      box.classList.remove('hidden');
+      return;
+    }
+    if (!amt || amt <= 0) {
+      box.classList.add('hidden');
       return;
     }
     const maxAvail = fromAlloc ? Math.min(fromAlloc.allocated, fromAlloc.remaining) : 0;
@@ -5599,6 +5663,21 @@
 
     if (fromCode3 === toCode3) {
       showToast('轉出科目與轉入科目不可相同。', 'error');
+      return;
+    }
+    const fromMeta = getSubjectTransferMeta(fromCode3);
+    const toMeta = getSubjectTransferMeta(toCode3);
+    if (fromMeta.budgetDoor !== toMeta.budgetDoor) {
+      showToast('經常門與資本門不可互相勻用！（' + fromCode3 + '：' + fromMeta.budgetDoor + ' vs ' + toCode3 + '：' + toMeta.budgetDoor + '）', 'error');
+      return;
+    }
+    if (fromMeta.fundType !== toMeta.fundType) {
+      showToast('市預算、補助款、配合款與代辦經費不可互相勻用！（' + fromCode3 + '：' + fromMeta.fundType + ' vs ' + toCode3 + '：' + toMeta.fundType + '）', 'error');
+      return;
+    }
+    const toAllocExisting = (proj.allocations || []).find(function (a) { return a.code3 === toCode3; });
+    if (!isReviewer() && !toAllocExisting) {
+      showToast('一般同仁不可新增簽呈外之簽證號進行勻用，請洽審核者或管理員。', 'error');
       return;
     }
     if (!amount || amount <= 0) {
