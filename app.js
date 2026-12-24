@@ -10,6 +10,50 @@
   const SESSION_STORAGE_KEY = 'tnml_budget_session_v1';
   const BANK_STORAGE_KEY = 'tnml_budget_banks_v1';
   const POST_OFFICE_PAYEE = '中華郵政股份有限公司臺南郵局';
+  const NOTE_OTHER_PRESETS = ['鐘點費印領清單', '交通費印領清單', '材料費印領清單', '領據', '購票證明', '繳款證明', '匯款證明'];
+
+  function normalizeRocDate7(raw) {
+    const s = String(raw || '').trim();
+    if (!s) return '';
+    if (/^\d{7}$/.test(s)) return s;
+    const mIso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+    if (mIso) {
+      const rocY = parseInt(mIso[1], 10) - 1911;
+      if (rocY > 0 && rocY < 1000) {
+        return String(rocY).padStart(3, '0') + mIso[2].padStart(2, '0') + mIso[3].padStart(2, '0');
+      }
+    }
+    const mRoc = s.match(/^(\d{2,3})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+    if (mRoc) {
+      return String(parseInt(mRoc[1], 10)).padStart(3, '0') + mRoc[2].padStart(2, '0') + mRoc[3].padStart(2, '0');
+    }
+    return '';
+  }
+
+  function roc7ToIsoDate(roc7) {
+    const d = normalizeRocDate7(roc7);
+    if (!d) return '';
+    const y = parseInt(d.slice(0, 3), 10) + 1911;
+    return y + '-' + d.slice(3, 5) + '-' + d.slice(5, 7);
+  }
+
+  function formatNoteSummary(p) {
+    const t = String((p && p.noteType) || '').trim() || '統一發票';
+    const d = normalizeRocDate7(p && p.noteDate);
+    const inv = String((p && p.invoiceNo) || '').trim().toUpperCase();
+    const oth = String((p && p.noteOther) || '').trim();
+    if (t === '統一發票') {
+      const parts = [d, inv].filter(Boolean);
+      return parts.length > 0 ? ('統一發票（' + parts.join('／') + '）') : '統一發票';
+    }
+    if (t === '普通收據') {
+      return d ? ('普通收據（' + d + '）') : '普通收據';
+    }
+    if (t === '其他') {
+      return oth ? ('其他（' + oth + '）') : '其他';
+    }
+    return t;
+  }
 
   // 臺灣常見銀行 3 碼簡稱對照表（供 5,349 筆分行毫秒級模糊搜尋）
   const BANK_ALIASES = {
@@ -1373,6 +1417,13 @@
     const initAccName = (prefill && prefill.accountName) ? prefill.accountName : '';
     const initAccNo = (prefill && prefill.accountNo) ? prefill.accountNo : '';
     const initNoteType = (prefill && prefill.noteType) ? prefill.noteType : '統一發票';
+    const initNoteDate = (prefill && prefill.noteDate) ? normalizeRocDate7(prefill.noteDate) : '';
+    const initNoteDateIso = roc7ToIsoDate(initNoteDate);
+    const initInvoiceNo = (prefill && prefill.invoiceNo) ? String(prefill.invoiceNo).toUpperCase() : '';
+    const initNoteOther = (prefill && prefill.noteOther) ? prefill.noteOther : '';
+    const noteOtherChips = NOTE_OTHER_PRESETS.map(function (label) {
+      return '<button type="button" class="py-noteother-chip px-2 py-0.5 text-[11px] rounded-full border border-indigo-200 bg-white hover:bg-indigo-100 text-indigo-800 font-medium transition" data-val="' + esc(label) + '">' + esc(label) + '</button>';
+    }).join('');
 
     const card = document.createElement('div');
     card.id = cid;
@@ -1435,6 +1486,28 @@
         '</div>' +
       '</div>' +
 
+      '<!-- 附記事項詳細欄位區（連動統一發票／普通收據／其他） -->' +
+      '<div class="py-note-detail-box p-3 rounded-lg bg-indigo-50/60 border border-indigo-200/80">' +
+        '<div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">' +
+          '<div class="md:col-span-5 py-note-date-wrap">' +
+            '<label class="form-label text-indigo-900">開立日期（民國7碼，如 1151224）</label>' +
+            '<div class="flex items-center gap-1.5">' +
+              '<input type="text" class="form-input py-notedate font-mono" value="' + esc(initNoteDate) + '" placeholder="例如：1151224" maxlength="10" />' +
+              '<input type="date" class="py-notedate-picker border border-slate-300 rounded-lg px-2 py-2 text-xs bg-white text-slate-700 cursor-pointer" value="' + esc(initNoteDateIso) + '" title="從日曆選取日期（自動轉民國7碼）" />' +
+            '</div>' +
+          '</div>' +
+          '<div class="md:col-span-7 py-note-inv-wrap">' +
+            '<label class="form-label text-indigo-900">發票號碼</label>' +
+            '<input type="text" class="form-input py-invoiceno font-mono uppercase" value="' + esc(initInvoiceNo) + '" placeholder="例如：AB12345678（自動大寫去空白）" />' +
+          '</div>' +
+          '<div class="md:col-span-12 py-note-other-wrap space-y-1.5">' +
+            '<label class="form-label text-indigo-900">其它說明（可點選預設項目或自行填寫）</label>' +
+            '<input type="text" class="form-input py-noteother" value="' + esc(initNoteOther) + '" placeholder="請點選下方預設項目，或自行輸入說明..." />' +
+            '<div class="flex flex-wrap gap-1.5">' + noteOtherChips + '</div>' +
+          '</div>' +
+        '</div>' +
+      '</div>' +
+
       '<!-- 郵局代墊專屬同仁快選列 -->' +
       '<div class="py-advance-chips-box hidden p-3 rounded-lg bg-emerald-50 border border-emerald-200 space-y-1.5">' +
         '<div class="text-xs font-semibold text-emerald-900">📮 已選臺南郵局代墊：點選下方同仁自動帶入「OOO代墊」（或自行輸入姓名，系統會自動補上「代墊」）：</div>' +
@@ -1494,7 +1567,31 @@
     container.appendChild(card);
     bindPayeeCardEvents(card, Boolean(initBank || initAccNo || initTaxId));
     refreshPayeeCardModeUI(card, Boolean(initBank || initAccNo || initTaxId));
+    refreshPayeeNoteUI(card);
     updateFormHintsAndTotals();
+  }
+
+  function refreshPayeeNoteUI(card) {
+    const noteSel = card.querySelector('.py-notetype');
+    if (!noteSel) return;
+    const t = noteSel.value || '統一發票';
+    const dateWrap = card.querySelector('.py-note-date-wrap');
+    const invWrap = card.querySelector('.py-note-inv-wrap');
+    const otherWrap = card.querySelector('.py-note-other-wrap');
+    if (dateWrap) dateWrap.classList.toggle('hidden', t === '其他');
+    if (invWrap) invWrap.classList.toggle('hidden', t !== '統一發票');
+    if (otherWrap) otherWrap.classList.toggle('hidden', t !== '其他');
+
+    const othVal = (card.querySelector('.py-noteother') && card.querySelector('.py-noteother').value.trim()) || '';
+    card.querySelectorAll('.py-noteother-chip').forEach(function (chip) {
+      const active = othVal && chip.getAttribute('data-val') === othVal;
+      chip.classList.toggle('bg-indigo-600', Boolean(active));
+      chip.classList.toggle('text-white', Boolean(active));
+      chip.classList.toggle('border-indigo-600', Boolean(active));
+      chip.classList.toggle('bg-white', !active);
+      chip.classList.toggle('text-indigo-800', !active);
+      chip.classList.toggle('border-indigo-200', !active);
+    });
   }
 
   function refreshPayeeCardModeUI(card, forceShowDetails) {
@@ -1555,6 +1652,51 @@
       card.remove();
       updateFormHintsAndTotals();
     };
+
+    // 附記事項明細聯動（統一發票／普通收據／其他）
+    const noteTypeSel = card.querySelector('.py-notetype');
+    const noteDateInput = card.querySelector('.py-notedate');
+    const noteDatePicker = card.querySelector('.py-notedate-picker');
+    const invoiceNoInput = card.querySelector('.py-invoiceno');
+    const noteOtherInput = card.querySelector('.py-noteother');
+    if (noteTypeSel) {
+      noteTypeSel.addEventListener('change', function () {
+        refreshPayeeNoteUI(card);
+      });
+    }
+    if (noteDatePicker && noteDateInput) {
+      noteDatePicker.addEventListener('change', function () {
+        if (noteDatePicker.value) {
+          noteDateInput.value = normalizeRocDate7(noteDatePicker.value);
+        }
+      });
+    }
+    if (noteDateInput) {
+      noteDateInput.addEventListener('blur', function () {
+        const norm = normalizeRocDate7(noteDateInput.value);
+        if (norm) {
+          noteDateInput.value = norm;
+          if (noteDatePicker) noteDatePicker.value = roc7ToIsoDate(norm);
+        }
+      });
+    }
+    if (invoiceNoInput) {
+      invoiceNoInput.addEventListener('input', function () {
+        const cleaned = invoiceNoInput.value.replace(/\s+/g, '').toUpperCase();
+        if (invoiceNoInput.value !== cleaned) invoiceNoInput.value = cleaned;
+      });
+    }
+    if (noteOtherInput) {
+      noteOtherInput.addEventListener('input', function () {
+        refreshPayeeNoteUI(card);
+      });
+    }
+    card.querySelectorAll('.py-noteother-chip').forEach(function (chip) {
+      chip.onclick = function () {
+        if (noteOtherInput) noteOtherInput.value = chip.getAttribute('data-val') || '';
+        refreshPayeeNoteUI(card);
+      };
+    });
 
     // 金額即時加總
     amtInput.addEventListener('input', updateFormHintsAndTotals);
@@ -1822,6 +1964,15 @@
         : payeeName;
       const accountNo = c.querySelector('.py-accno').value.replace(/[\s\-]/g, '').trim();
       const noteType = (c.querySelector('.py-notetype') && c.querySelector('.py-notetype').value) || '統一發票';
+      const noteDate = (noteType === '統一發票' || noteType === '普通收據')
+        ? normalizeRocDate7(c.querySelector('.py-notedate') && c.querySelector('.py-notedate').value)
+        : '';
+      const invoiceNo = (noteType === '統一發票')
+        ? String((c.querySelector('.py-invoiceno') && c.querySelector('.py-invoiceno').value) || '').replace(/\s+/g, '').toUpperCase()
+        : '';
+      const noteOther = (noteType === '其他')
+        ? String((c.querySelector('.py-noteother') && c.querySelector('.py-noteother').value) || '').trim()
+        : '';
 
       if (!payeeName) {
         showToast(idxLabel + '：請填寫「受款人名稱 / OOO代墊」。', 'error');
@@ -1855,6 +2006,9 @@
         payeeName: payeeName,
         amount: Math.round(amount),
         noteType: noteType,
+        noteDate: noteDate,
+        invoiceNo: invoiceNo,
+        noteOther: noteOther,
         taxOrId: taxOrId,
         phone: phone,
         payeeEmail: payeeEmail,
@@ -2394,7 +2548,7 @@
           '</div>' +
           '<div class="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1 text-xs text-slate-600">' +
             '<div>是否有建檔：<strong class="text-slate-800">' + esc(p.hasProfile || '-') + '</strong></div>' +
-            '<div>附記事項：<strong class="text-indigo-700">' + esc(p.noteType || '統一發票') + '</strong></div>' +
+            '<div>附記事項：<strong class="text-indigo-700">' + esc(formatNoteSummary(p)) + '</strong></div>' +
             '<div>統編／身分證：<span class="font-mono">' + esc(p.taxOrId || '-') + '</span></div>' +
             '<div>銀行(分行)：<span>' + esc(p.bankBranch || '-') + '</span></div>' +
             '<div>帳號戶名 / 帳號：<span>' + esc(p.accountName || '-') + ' / <strong class="font-mono">' + esc(p.accountNo || '-') + '</strong></span></div>' +
@@ -3031,7 +3185,7 @@
           v.totalAmount || 0,
           p.payeeName || '',
           p.hasProfile || '',
-          p.noteType || '統一發票',
+          formatNoteSummary(p),
           p.taxOrId || '',
           p.phone || '',
           p.address || '',
