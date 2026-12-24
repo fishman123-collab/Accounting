@@ -4437,10 +4437,6 @@
       showToast('請輸入大於 0 的勻用金額。', 'error');
       return;
     }
-    if (!reason) {
-      showToast('請填寫勻用事由說明。', 'error');
-      return;
-    }
     const fromAlloc = (proj.allocations || []).find(function (a) { return a.code3 === fromCode3; });
     if (!fromAlloc || amount > Math.min(fromAlloc.allocated, fromAlloc.remaining)) {
       showToast('金額超過轉出科目剩餘可用額度！', 'error');
@@ -4531,7 +4527,7 @@
         '<td class="py-2.5 px-3 text-xs text-amber-900">➖ ' + esc(r.fromSubject) + '</td>' +
         '<td class="py-2.5 px-3 text-xs text-emerald-900">➕ ' + esc(r.toSubject) + '</td>' +
         '<td class="py-2.5 px-3 text-right font-mono font-bold text-blue-800 whitespace-nowrap">$' + fmtMoney(r.amount) + '</td>' +
-        '<td class="py-2.5 px-3 text-xs text-slate-600">' + esc(r.reason) + '</td>' +
+        '<td class="py-2.5 px-3 text-xs text-slate-600">' + esc(r.reason || '-') + '</td>' +
       '</tr>';
     }).join('');
   }
