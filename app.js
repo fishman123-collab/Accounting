@@ -1436,6 +1436,73 @@
     return sum;
   }
 
+  function evaluateFormBudgetCheck(sourceVal, baseCode, totalAmt) {
+    const bo = state.budgetOverview;
+    const vt = (baseCode && state.voucherTypeMap[baseCode]) || null;
+    const code3 = vt ? vt.short3 : (baseCode && baseCode.length >= 3 ? baseCode.slice(-3) : '');
+    const sb = (bo && bo.subjectBalanceMap && vt) ? (bo.subjectBalanceMap[vt.baseCode] || bo.subjectBalanceMap[vt.short3]) : null;
+    const subjectPoolOver = Boolean(sb && totalAmt > 0 && (sb.balance - totalAmt) < 0);
+
+    const p = (sourceVal && bo && bo.projectMap) ? bo.projectMap[sourceVal] : null;
+    if (!p) {
+      return {
+        project: null,
+        vt: vt,
+        code3: code3,
+        sb: sb,
+        subjectPoolOver: subjectPoolOver,
+        projectTotalBlocked: false,
+        projectSubjBlocked: false,
+        isBlocked: false,
+        canInternalTransfer: false
+      };
+    }
+
+    let origSameProjAmt = 0;
+    let origSameProjSubjAmt = 0;
+    if (state.formMode === 'EDIT' && state.editingOriginalCode) {
+      const origV = state.vouchers.find(function (v) { return v.voucherCode === state.editingOriginalCode; });
+      if (origV && origV.source === sourceVal) {
+        origSameProjAmt = Number(origV.totalAmount) || 0;
+        if (code3 && origV.code3 === code3) {
+          origSameProjSubjAmt = origSameProjAmt;
+        }
+      }
+    }
+
+    const availProjTotal = p.remaining + origSameProjAmt;
+    const afterProjRem = availProjTotal - totalAmt;
+    const projectTotalBlocked = totalAmt > 0 && afterProjRem < 0;
+
+    const controlCodes = (bo && bo.controlSubjectCodes) || [];
+    const alloc = code3 ? (p.allocations || []).find(function (a) { return a.code3 === code3; }) : null;
+    const isCodeInControlSheet = Boolean(code3 && (alloc || controlCodes.some(function (cs) { return cs.code3 === code3; })));
+    const availProjSubj = isCodeInControlSheet ? ((alloc ? alloc.remaining : 0) + origSameProjSubjAmt) : null;
+    const projectSubjBlocked = Boolean(!projectTotalBlocked && isCodeInControlSheet && totalAmt > 0 && totalAmt > availProjSubj);
+    const deficitProjSubj = projectSubjBlocked ? Math.max(0, totalAmt - Math.max(0, availProjSubj)) : 0;
+    const canInternalTransfer = p.status !== '結案' && (p.allocations || []).some(function (a) {
+      return a.code3 !== code3 && a.remaining > 0;
+    });
+
+    return {
+      project: p,
+      vt: vt,
+      code3: code3,
+      sb: sb,
+      subjectPoolOver: subjectPoolOver,
+      availProjTotal: availProjTotal,
+      afterProjRem: afterProjRem,
+      projectTotalBlocked: projectTotalBlocked,
+      alloc: alloc,
+      isCodeInControlSheet: isCodeInControlSheet,
+      availProjSubj: availProjSubj,
+      projectSubjBlocked: projectSubjBlocked,
+      deficitProjSubj: deficitProjSubj,
+      canInternalTransfer: canInternalTransfer,
+      isBlocked: projectTotalBlocked || projectSubjBlocked
+    };
+  }
+
   function updateFormHintsAndTotals() {
     const totalAmt = getFormTotalAmount();
     const cards = document.querySelectorAll('#payeesContainer .payee-card');
@@ -1450,51 +1517,53 @@
       if (rmBtn) rmBtn.classList.toggle('hidden', cards.length <= 1);
     });
 
-    const bo = state.budgetOverview;
-    const warnings = [];
+    const srcVal = document.getElementById('f_source').value.trim();
+    const bCode = document.getElementById('f_voucherBaseCode').value.trim();
+    const check = evaluateFormBudgetCheck(srcVal, bCode, totalAmt);
+    const p = check.project;
+    const vt = check.vt;
+    const sb = check.sb;
 
     // 1. 經費來源（專案）即時餘額提示卡
-    const srcVal = document.getElementById('f_source').value.trim();
     const projBox = document.getElementById('projectBalanceHint');
-    if (srcVal && bo && bo.projectMap && bo.projectMap[srcVal]) {
-      const p = bo.projectMap[srcVal];
-      // 若為編輯模式且同一專案，先加回原單金額再計算預估剩餘
-      let origSameProjAmt = 0;
-      if (state.formMode === 'EDIT' && state.editingOriginalCode) {
-        const origV = state.vouchers.find(function (v) { return v.voucherCode === state.editingOriginalCode; });
-        if (origV && origV.source === srcVal) origSameProjAmt = origV.totalAmount;
-      }
-      const afterRem = p.remaining + origSameProjAmt - totalAmt;
-      const isOver = totalAmt > 0 && afterRem < 0;
-
-      if (isOver) {
-        warnings.push('⚠️ 本單總額 ($' + fmtMoney(totalAmt) + ') 超過專案「' + p.name + '」目前可用餘額 ($' + fmtMoney(p.remaining + origSameProjAmt) + ')，預估超支 $' + fmtMoney(Math.abs(afterRem)) + '！');
-      }
-
+    if (p) {
       const chips = (p.allocations || []).map(function (a) {
         return '<button type="button" class="pick-proj-alloc-chip px-2 py-0.5 rounded border border-blue-300 bg-white hover:bg-blue-100 text-blue-800 font-medium transition" data-code="' + esc(a.baseCode || a.code3) + '">' +
           esc(a.code3 + ' ' + a.subjectName) + ' (餘 $' + fmtMoney(a.remaining) + ')' +
         '</button>';
       }).join('');
 
-      projBox.className = 'mt-2 p-3 rounded-lg border text-xs space-y-1.5 ' + (isOver ? 'bg-red-50 border-red-300 text-red-900' : 'bg-blue-50/70 border-blue-200 text-slate-700');
+      const quickTransferLink = (p.status !== '結案' && (p.allocations || []).length > 0)
+        ? '<button type="button" class="form-quick-transfer-btn px-2 py-0.5 rounded bg-violet-100 hover:bg-violet-200 text-violet-900 border border-violet-300 font-semibold whitespace-nowrap" data-proj="' + esc(p.name) + '" data-to="' + esc(check.projectSubjBlocked ? check.code3 : '') + '" data-amt="' + esc(check.projectSubjBlocked ? check.deficitProjSubj : '') + '">🔄 計畫內勻用</button>'
+        : '';
+
+      const subjAllocLine = check.isCodeInControlSheet
+        ? '<div class="flex flex-wrap justify-between gap-2 pt-1 border-t border-slate-200/70">' +
+            '<span>本計畫在科目 <strong class="font-mono">' + esc(check.code3) + '</strong> 匡列：<strong class="font-mono">$' + fmtMoney(check.alloc ? check.alloc.allocated : 0) + '</strong>｜可用餘額：<strong class="font-mono ' + (check.availProjSubj < 0 || check.projectSubjBlocked ? 'text-red-600' : 'text-emerald-700') + '">$' + fmtMoney(check.availProjSubj) + '</strong></span>' +
+            (check.projectSubjBlocked ? '<span class="font-bold text-red-700">尚缺 $' + fmtMoney(check.deficitProjSubj) + '</span>' : '') +
+          '</div>'
+        : '';
+
+      projBox.className = 'mt-2 p-3 rounded-lg border text-xs space-y-1.5 ' + (check.isBlocked ? 'bg-red-50 border-red-300 text-red-900' : 'bg-blue-50/70 border-blue-200 text-slate-700');
       projBox.innerHTML =
-        '<div class="flex flex-wrap justify-between gap-2">' +
+        '<div class="flex flex-wrap items-center justify-between gap-2">' +
           '<span>📁 專案總預算：<strong>$' + fmtMoney(p.totalBudget) + '</strong>｜已用：<strong>$' + fmtMoney(p.usedTotal) + '</strong></span>' +
-          '<span>目前剩餘：<strong class="' + (p.remaining < 0 ? 'text-red-600' : 'text-emerald-700') + '">$' + fmtMoney(p.remaining) + '</strong>' +
-            (totalAmt > 0 ? ' ➔ 本單後預估：<strong class="' + (afterRem < 0 ? 'text-red-600' : 'text-blue-800') + '">$' + fmtMoney(afterRem) + '</strong>' : '') +
-          '</span>' +
+          '<div class="flex flex-wrap items-center gap-2">' +
+            '<span>目前剩餘：<strong class="' + (p.remaining < 0 ? 'text-red-600' : 'text-emerald-700') + '">$' + fmtMoney(p.remaining) + '</strong>' +
+              (totalAmt > 0 ? ' ➔ 本單後預估：<strong class="' + (check.afterProjRem < 0 ? 'text-red-600' : 'text-blue-800') + '">$' + fmtMoney(check.afterProjRem) + '</strong>' : '') +
+            '</span>' +
+            quickTransferLink +
+          '</div>' +
         '</div>' +
+        subjAllocLine +
         (chips ? '<div class="pt-1 border-t border-blue-200/60 flex flex-wrap items-center gap-1.5"><span class="text-slate-500">點選帶入此專案匡列簽證號：</span>' + chips + '</div>' : '');
       projBox.classList.remove('hidden');
     } else {
       projBox.classList.add('hidden');
     }
 
-    // 2. 簽證號科目即時餘額與配號預覽卡
-    const bCode = document.getElementById('f_voucherBaseCode').value.trim();
+    // 2. 簽證號科目即時餘額與配號預覽卡（全組科目餘額不足僅溫和提醒，不阻擋送出）
     const subjBox = document.getElementById('subjectBalanceHint');
-    const vt = state.voucherTypeMap[bCode];
     if (vt) {
       let previewCode18 = '';
       if (state.formMode === 'EDIT' && state.editingOriginalCode && state.editingOriginalCode.indexOf(vt.baseCode) === 0) {
@@ -1504,23 +1573,18 @@
         previewCode18 = vt.baseCode + next3 + '（送出時自動鎖定配號）';
       }
 
-      const sb = (bo && bo.subjectBalanceMap) ? (bo.subjectBalanceMap[vt.baseCode] || bo.subjectBalanceMap[vt.short3]) : null;
       let balLine = '';
-      let isSubjOver = false;
       if (sb) {
-        const afterSubj = sb.balance - totalAmt;
-        isSubjOver = totalAmt > 0 && afterSubj < 0;
-        if (isSubjOver) {
-          warnings.push('⚠️ 本單總額 ($' + fmtMoney(totalAmt) + ') 超過簽證號科目「' + vt.short3 + ' ' + sb.subjectName + '」目前餘額 ($' + fmtMoney(sb.balance) + ')！');
-        }
         balLine =
           '<div class="flex flex-wrap justify-between gap-2 pt-1 border-t border-slate-200/70">' +
-            '<span>科目目前餘額：<strong class="' + (sb.balance < 0 ? 'text-red-600' : 'text-emerald-700') + '">$' + fmtMoney(sb.balance) + '</strong></span>' +
-            '<span>預控款項：<strong>$' + fmtMoney(sb.reserved) + '</strong>｜尚可分配：<strong class="' + (sb.allocatable < 0 ? 'text-red-600' : 'text-blue-700') + '">$' + fmtMoney(sb.allocatable) + '</strong></span>' +
+            '<span>全組科目目前餘額：<strong class="' + (sb.balance < 0 ? 'text-amber-700' : 'text-emerald-700') + '">$' + fmtMoney(sb.balance) + '</strong>' +
+              (check.subjectPoolOver ? ' <span class="text-amber-800 font-semibold">（仍可送出，後續由審核者加減簽）</span>' : '') +
+            '</span>' +
+            '<span>預控款項：<strong>$' + fmtMoney(sb.reserved) + '</strong>｜尚可分配：<strong class="' + (sb.allocatable < 0 ? 'text-amber-700' : 'text-blue-700') + '">$' + fmtMoney(sb.allocatable) + '</strong></span>' +
           '</div>';
       }
 
-      subjBox.className = 'mt-2 p-3 rounded-lg border text-xs space-y-1 ' + (isSubjOver ? 'bg-red-50 border-red-300 text-red-900' : 'bg-emerald-50/60 border-emerald-200 text-slate-700');
+      subjBox.className = 'mt-2 p-3 rounded-lg border text-xs space-y-1 ' + (check.subjectPoolOver ? 'bg-amber-50 border-amber-300 text-amber-900' : 'bg-emerald-50/60 border-emerald-200 text-slate-700');
       subjBox.innerHTML =
         '<div class="flex flex-wrap justify-between gap-2">' +
           '<span>🔢 預計簽付號：<strong class="font-mono text-blue-800">' + esc(previewCode18) + '</strong></span>' +
@@ -1550,13 +1614,44 @@
       stripBtn.classList.add('hidden');
     }
 
-    // 4. 超支警示橫幅
+    // 4. 阻擋／提醒橫幅與送出按鈕啟停控制
     const warnBox = document.getElementById('overBudgetWarningBox');
-    if (warnings.length > 0) {
-      warnBox.innerHTML = warnings.map(function (w) { return '<div>' + esc(w) + '</div>'; }).join('');
+    const warnParts = [];
+    if (check.projectTotalBlocked) {
+      warnParts.push(
+        '<div class="font-bold">🚫 超過計畫「' + esc(p.name) + '」總經費可用餘額 ($' + fmtMoney(check.availProjTotal) + ')，超出 $' + fmtMoney(Math.abs(check.afterProjRem)) + '，無法送出！</div>' +
+        '<div class="mt-0.5 text-[11px]">計畫總經費不可擅自增額，請調降本單金額後再送出。</div>'
+      );
+    } else if (check.projectSubjBlocked) {
+      const actionBtnHtml = check.canInternalTransfer
+        ? '<div class="mt-2"><button type="button" class="form-quick-transfer-btn px-3.5 py-1.5 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-xs font-bold shadow-sm inline-flex items-center gap-1.5" data-proj="' + esc(p.name) + '" data-to="' + esc(check.code3) + '" data-amt="' + esc(check.deficitProjSubj) + '">🔄 立即執行「計畫內勻用」（補齊 $' + fmtMoney(check.deficitProjSubj) + ' 轉入 ' + esc(check.code3) + '）</button></div>'
+        : '<div class="mt-1 text-[11px]">目前此計畫已無其他具剩餘可用額度之科目可勻出。</div>';
+      warnParts.push(
+        '<div class="font-bold">🚫 本單總額 ($' + fmtMoney(totalAmt) + ') 超出計畫「' + esc(p.name) + '」在科目 ' + esc(check.code3) + ' 之匡列餘額 ($' + fmtMoney(check.availProjSubj) + ')，尚缺 $' + fmtMoney(check.deficitProjSubj) + '，無法直接送出！</div>' +
+        actionBtnHtml
+      );
+    }
+    if (check.subjectPoolOver && vt && sb) {
+      warnParts.push(
+        '<div class="' + (check.isBlocked ? 'mt-2 pt-2 border-t border-red-200 text-amber-900' : '') + '">' +
+          '💡 提醒：本單總額 ($' + fmtMoney(totalAmt) + ') 超出全組簽證號科目「' + esc(vt.short3 + ' ' + sb.subjectName) + '」目前餘額 ($' + fmtMoney(sb.balance) + ')，<strong>仍可順利送出</strong>，後續由審核者辦理加減簽即可。' +
+        '</div>'
+      );
+    }
+
+    if (warnParts.length > 0) {
+      warnBox.className = 'mb-4 p-3.5 rounded-lg border text-xs ' + (check.isBlocked ? 'bg-red-50 border-red-300 text-red-900' : 'bg-amber-50 border-amber-300 text-amber-900');
+      warnBox.innerHTML = warnParts.join('');
       warnBox.classList.remove('hidden');
     } else {
       warnBox.classList.add('hidden');
+    }
+
+    const submitBtn = document.getElementById('submitVoucherBtn');
+    if (submitBtn && !state.isBusy) {
+      submitBtn.disabled = check.isBlocked;
+      submitBtn.classList.toggle('opacity-50', check.isBlocked);
+      submitBtn.classList.toggle('cursor-not-allowed', check.isBlocked);
     }
   }
 
@@ -2255,6 +2350,18 @@
         return;
       }
       customVoucherCode = rawCustom;
+    }
+
+    // 檢核計畫總經費／計畫該科目匡列餘額（全組科目餘額不足則不阻擋）
+    const totalPayeesAmt = payeesPayload.reduce(function (acc, p) { return acc + (Number(p.amount) || 0); }, 0);
+    const budgetCheck = evaluateFormBudgetCheck(source, baseCode, totalPayeesAmt);
+    if (budgetCheck.projectTotalBlocked) {
+      showToast('本單總額 ($' + fmtMoney(totalPayeesAmt) + ') 超過計畫「' + budgetCheck.project.name + '」總經費目前可用餘額 ($' + fmtMoney(budgetCheck.availProjTotal) + ')，無法送出！', 'error');
+      return;
+    }
+    if (budgetCheck.projectSubjBlocked) {
+      showToast('本單總額 ($' + fmtMoney(totalPayeesAmt) + ') 超出計畫「' + budgetCheck.project.name + '」在科目 ' + budgetCheck.code3 + ' 之匡列餘額 ($' + fmtMoney(budgetCheck.availProjSubj) + ')，請先使用「計畫內勻用」補齊差額後再送出！', 'error');
+      return;
     }
 
     if (state.isBusy) return;
@@ -3700,6 +3807,20 @@
       }
     });
 
+    // 表單區「計畫內勻用」快捷按鈕（超過計畫科目匡列額度時可原地開啟並自動帶入差額）
+    document.getElementById('tab-form').addEventListener('click', function (ev) {
+      const xferBtn = ev.target.closest('.form-quick-transfer-btn');
+      if (!xferBtn) return;
+      ev.stopPropagation();
+      const proj = xferBtn.getAttribute('data-proj') || '';
+      const toCode3 = xferBtn.getAttribute('data-to') || '';
+      const amtStr = xferBtn.getAttribute('data-amt') || '';
+      openInternalTransferModal(proj, {
+        toCode3: toCode3,
+        amount: amtStr ? Number(amtStr) : 0
+      });
+    });
+
     document.getElementById('addPayeeCardBtn').onclick = function () { addPayeeCard(null); };
     document.getElementById('addPayeeCardBottomBtn').onclick = function () { addPayeeCard(null); };
     document.getElementById('voucherForm').onsubmit = handleFormSubmit;
@@ -4339,7 +4460,7 @@
   // --- 第 8 項：🔄 小計畫內部經費勻用與紀錄查詢 ---
   // =========================================================================
 
-  function openInternalTransferModal(projectName) {
+  function openInternalTransferModal(projectName, prefillOpts) {
     const bo = state.budgetOverview;
     const proj = bo && bo.projectMap && bo.projectMap[projectName];
     if (!proj) {
@@ -4354,6 +4475,7 @@
       showToast('此計畫目前無已匡列金額的科目可轉出。', 'warn');
       return;
     }
+    const opts = prefillOpts || {};
     state.currentTransferProject = proj;
     document.getElementById('it_projectNameText').textContent = proj.name;
     document.getElementById('it_projectBudgetSummary').textContent =
@@ -4375,14 +4497,26 @@
       const tag = ex ? ('（本計畫目前 $' + fmtMoney(ex.allocated) + '）') : '（本計畫目前 $0）';
       return '<option value="' + esc(s.code3) + '">' + esc(s.code3 + ' ' + s.subjectName) + tag + '</option>';
     }).join('');
-    if (proj.allocations.length >= 2) {
+
+    if (opts.toCode3 && Array.from(toSel.options).some(function (o) { return o.value === opts.toCode3; })) {
+      toSel.value = opts.toCode3;
+    } else if (proj.allocations.length >= 2) {
       toSel.value = proj.allocations[1].code3;
     } else if (toSel.options.length > 1 && toSel.value === fromSel.value) {
       toSel.selectedIndex = 1;
     }
 
-    document.getElementById('it_amount').value = '';
-    document.getElementById('it_reason').value = '';
+    // 自動挑選非轉入科目且剩餘可用額度最高者作為預設轉出科目
+    const targetTo = toSel.value;
+    const candidates = proj.allocations
+      .filter(function (a) { return a.code3 !== targetTo && a.remaining > 0; })
+      .sort(function (a, b) { return b.remaining - a.remaining; });
+    if (candidates.length > 0) {
+      fromSel.value = candidates[0].code3;
+    }
+
+    document.getElementById('it_amount').value = (opts.amount && opts.amount > 0) ? String(Math.round(opts.amount)) : '';
+    document.getElementById('it_reason').value = opts.reason || '';
     updateInternalTransferPreview();
     openModal('internalTransferModal');
   }
