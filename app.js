@@ -1484,7 +1484,7 @@
     const isCodeInControlSheet = Boolean(code3 && (alloc || controlCodes.some(function (cs) { return cs.code3 === code3; })));
     const availProjSubj = isCodeInControlSheet ? ((alloc ? alloc.remaining : 0) + origSameProjSubjAmt) : null;
     const projectSubjBlocked = Boolean(!projectTotalBlocked && isCodeInControlSheet && totalAmt > 0 && totalAmt > availProjSubj);
-    const deficitProjSubj = projectSubjBlocked ? Math.max(0, totalAmt - Math.max(0, availProjSubj)) : 0;
+    const deficitProjSubj = projectSubjBlocked ? Math.max(0, totalAmt - availProjSubj) : 0;
     const canInternalTransfer = p.status !== '結案' && (p.allocations || []).some(function (a) {
       return a.code3 !== code3 && a.remaining > 0;
     });
