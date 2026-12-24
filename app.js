@@ -3363,7 +3363,9 @@
                 '<td style="text-align:center;font-size:10.5pt">驗收(證明)</td>' +
               '</tr>' +
               '<tr style="height:13mm">' +
-                '<td></td>' +
+                (pd.slashInspect
+                  ? '<td style="position:relative;padding:0;overflow:hidden"><svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none"><line x1="0" y1="0" x2="100" y2="100" stroke="#000" stroke-width="1.2" vector-effect="non-scaling-stroke" /></svg></td>'
+                  : '<td></td>') +
               '</tr>' +
             '</table>' +
           '</div>' +
@@ -3461,23 +3463,32 @@
                 '<td style="text-align:center;font-size:10.5pt">主計單位預算審核</td>' +
                 '<td style="text-align:center;font-size:10.5pt">機關長官</td>' +
               '</tr>' +
-              '<tr style="height:15.5mm">' +
-                '<td style="vertical-align:top;font-size:9.5pt">事由：' + (pd.reason ? '<div style="margin-top:0.8mm;font-size:8.5pt">' + esc(pd.reason) + '</div>' : '') + '</td>' +
-                '<td></td>' +
-                '<td rowspan="2" style="vertical-align:top;font-size:9.5pt">辦理經過：</td>' +
-                '<td rowspan="2" style="vertical-align:top;font-size:9.5pt">審核意見：</td>' +
-                '<td rowspan="3"></td>' +
-              '</tr>' +
-              '<tr style="height:5.5mm">' +
-                '<td colspan="2" style="text-align:center;font-size:10pt">加會有關單位</td>' +
-              '</tr>' +
-              '<tr style="height:18mm">' +
-                '<td style="vertical-align:top;font-size:9.5pt">意見：</td>' +
-                '<td></td>' +
-                '<td></td>' +
-                '<td></td>' +
-              '</tr>' +
             '</table>' +
+
+            '<div style="position:relative">' +
+              '<table class="vp-table" style="border-style:hidden;border-top:1px solid #000">' +
+                '<colgroup><col style="width:12.5%" /><col style="width:12.5%" /><col style="width:25%" /><col style="width:25%" /><col style="width:25%" /></colgroup>' +
+                '<tr style="height:15.5mm">' +
+                  '<td style="vertical-align:top;font-size:9.5pt">事由：' + (pd.reason ? '<div style="margin-top:0.8mm;font-size:8.5pt">' + esc(pd.reason) + '</div>' : '') + '</td>' +
+                  '<td></td>' +
+                  '<td rowspan="2" style="vertical-align:top;font-size:9.5pt">辦理經過：</td>' +
+                  '<td rowspan="2" style="vertical-align:top;font-size:9.5pt">審核意見：</td>' +
+                  '<td rowspan="3"></td>' +
+                '</tr>' +
+                '<tr style="height:5.5mm">' +
+                  '<td colspan="2" style="text-align:center;font-size:10pt">加會有關單位</td>' +
+                '</tr>' +
+                '<tr style="height:18mm">' +
+                  '<td style="vertical-align:top;font-size:9.5pt">意見：</td>' +
+                  '<td></td>' +
+                  '<td></td>' +
+                  '<td></td>' +
+                '</tr>' +
+              '</table>' +
+              (pd.slashLower
+                ? '<svg viewBox="0 0 100 100" preserveAspectRatio="none" style="position:absolute;inset:0;width:100%;height:100%;display:block;pointer-events:none;z-index:5"><line x1="0" y1="0" x2="100" y2="100" stroke="#000" stroke-width="1.4" vector-effect="non-scaling-stroke" /></svg>'
+                : '') +
+            '</div>' +
           '</div>' +
         '</div>' +
 
@@ -3626,6 +3637,20 @@
     if (!voucher) return;
     state.currentPrintVoucher = voucher;
 
+    // 依動支方式與簽證號科目自動計算預設斜線
+    const defaultSlashLower = String(voucher.method || '').trim() === '簽';
+    const vt = (voucher.baseCode && state.voucherTypeMap && state.voucherTypeMap[voucher.baseCode]) || null;
+    const sb = (state.budgetOverview && state.budgetOverview.subjectBalanceMap)
+      ? (state.budgetOverview.subjectBalanceMap[voucher.baseCode] || state.budgetOverview.subjectBalanceMap[voucher.code3])
+      : null;
+    const voucherTypeText = [
+      voucher.category || '',
+      vt ? (vt.category || '') : '',
+      vt ? (vt.prefix || '') : '',
+      sb ? (sb.subjectName || '') : ''
+    ].join(' ');
+    const defaultSlashInspect = /(講師鐘點費|講座鐘點費|鐘點費|演出費)/.test(voucherTypeText);
+
     // 載入此簽付單既有之採購品名明細（若無則初始化空白）
     const saved = voucher.purchaseDetails || {};
     state.currentPrintDetails = {
@@ -3643,11 +3668,17 @@
       reason: saved.reason || '',
       evalDate: saved.evalDate || '',
       deliveryDate: saved.deliveryDate || '',
-      deliveryPlace: saved.deliveryPlace || ''
+      deliveryPlace: saved.deliveryPlace || '',
+      slashLower: defaultSlashLower,
+      slashInspect: defaultSlashInspect
     };
 
     const reasonEl = document.getElementById('pd_reason');
     if (reasonEl) reasonEl.value = state.currentPrintDetails.reason;
+    const slashLowerEl = document.getElementById('pd_slashLower');
+    if (slashLowerEl) slashLowerEl.checked = state.currentPrintDetails.slashLower;
+    const slashInspectEl = document.getElementById('pd_slashInspect');
+    if (slashInspectEl) slashInspectEl.checked = state.currentPrintDetails.slashInspect;
 
     switchPrintModalTab('preview');
     renderPurchaseItemsEditor();
@@ -4171,6 +4202,20 @@
     if (pdReasonEl) {
       pdReasonEl.addEventListener('input', function (ev) {
         state.currentPrintDetails.reason = ev.target.value;
+        renderPrintPaper();
+      });
+    }
+    const pdSlashLowerEl = document.getElementById('pd_slashLower');
+    if (pdSlashLowerEl) {
+      pdSlashLowerEl.addEventListener('change', function (ev) {
+        state.currentPrintDetails.slashLower = Boolean(ev.target.checked);
+        renderPrintPaper();
+      });
+    }
+    const pdSlashInspectEl = document.getElementById('pd_slashInspect');
+    if (pdSlashInspectEl) {
+      pdSlashInspectEl.addEventListener('change', function (ev) {
+        state.currentPrintDetails.slashInspect = Boolean(ev.target.checked);
         renderPrintPaper();
       });
     }

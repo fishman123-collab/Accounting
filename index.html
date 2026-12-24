@@ -978,6 +978,20 @@
         </button>
       </div>
 
+      <!-- 列印斜線選項列 (列印時隱藏；預覽與編輯模式皆可隨時切換) -->
+      <div class="no-print flex-shrink-0 px-5 py-2 bg-slate-100/90 border-b border-slate-200 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs">
+        <label class="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-800">
+          <input type="checkbox" id="pd_slashLower" class="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+          <span>📐 下聯核章區畫大斜線</span>
+          <span class="text-[11px] font-normal text-slate-500">（動支方式為「簽」預設勾選）</span>
+        </label>
+        <label class="inline-flex items-center gap-1.5 cursor-pointer font-semibold text-slate-800">
+          <input type="checkbox" id="pd_slashInspect" class="w-4 h-4 rounded border-slate-300 text-blue-600 focus:ring-blue-500" />
+          <span>📐 驗收(證明)格畫斜線</span>
+          <span class="text-[11px] font-normal text-slate-500">（講師鐘點費／演出費預設勾選）</span>
+        </label>
+      </div>
+
       <!-- 寬敞版採購明細與補充欄位編輯區 (列印時隱藏；切換分頁時佔滿整個主視窗) -->
       <div id="purchaseEditorPanel" class="no-print hidden flex-1 overflow-y-auto p-5 sm:p-6 bg-slate-50 space-y-4">
         <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-3">
