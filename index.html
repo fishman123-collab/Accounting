@@ -562,6 +562,17 @@
                 </div>
                 <!-- 即時科目餘額與預計自動配號提示卡 -->
                 <div id="subjectBalanceHint" class="hidden mt-2 p-3 rounded-lg border text-xs space-y-1"></div>
+                <!-- 管理員／審核者專用：手動指定／修改簽付號 -->
+                <div id="manualVoucherCodeWrap" class="hidden mt-2 p-2.5 rounded-lg bg-purple-50/70 border border-purple-200 space-y-2">
+                  <label class="inline-flex items-center gap-2 text-xs font-semibold text-purple-900 cursor-pointer select-none">
+                    <input type="checkbox" id="f_manualVoucherEnable" class="w-4 h-4 rounded border-purple-300 text-purple-600" />
+                    <span>✏️ 手動指定／修改簽付號（管理員／審核者專用）</span>
+                  </label>
+                  <div id="manualVoucherCodeInputBox" class="hidden space-y-1">
+                    <input type="text" id="f_customVoucherCode" class="form-input font-mono text-xs" placeholder="輸入 3 碼流水號（如 058）或完整 18 碼（如 553-115-0000139058）" autocomplete="off" />
+                    <div id="manualVoucherCodePreview" class="text-[11px] text-purple-700">勾選後送出時將改用上方指定號碼（仍會自動檢查不可重複）</div>
+                  </div>
+                </div>
               </div>
 
               <!-- 摘要 / 用途說明 (H欄) -->
@@ -862,23 +873,9 @@
         <!-- 選填表單補充欄位 -->
         <div class="bg-white rounded-xl border border-slate-200 p-4 shadow-sm space-y-2.5">
           <div class="text-xs font-bold text-slate-700">📄 申請單補充欄位（選填，未填寫則維持空白手填）</div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-            <div>
-              <label class="form-label text-xs">事由（左下角核章欄）</label>
-              <input type="text" id="pd_reason" class="form-input" placeholder="例如：辦理推廣活動需要" />
-            </div>
-            <div>
-              <label class="form-label text-xs">估辦日期</label>
-              <input type="text" id="pd_evalDate" class="form-input" placeholder="例如：115年12月16日" />
-            </div>
-            <div>
-              <label class="form-label text-xs">交貨日期</label>
-              <input type="text" id="pd_deliveryDate" class="form-input" placeholder="例如：115年12月20日" />
-            </div>
-            <div>
-              <label class="form-label text-xs">交貨地點</label>
-              <input type="text" id="pd_deliveryPlace" class="form-input" placeholder="例如：臺南市立圖書館" />
-            </div>
+          <div>
+            <label for="pd_reason" class="form-label text-xs">請購事由（左下角核章欄）</label>
+            <input type="text" id="pd_reason" class="form-input" placeholder="例如：辦理推廣活動需要" />
           </div>
         </div>
       </div>

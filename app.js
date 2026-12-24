@@ -514,6 +514,11 @@
       nonRevBox.classList.remove('hidden');
       if (selAllCb) selAllCb.disabled = true;
     }
+
+    const manualWrap = document.getElementById('manualVoucherCodeWrap');
+    if (manualWrap) {
+      manualWrap.classList.toggle('hidden', !(isReviewer() || trialMode));
+    }
   }
 
   function setGlobalLoading(show, text) {
@@ -524,7 +529,17 @@
   }
 
   async function refreshAllData(isInitial) {
+    if (state.isBusy) return;
+    const refreshBtn = document.getElementById('refreshAllBtn');
+    const refreshIcon = document.getElementById('refreshBtnIcon');
+    if (refreshBtn) refreshBtn.disabled = true;
+    if (refreshIcon) refreshIcon.classList.add('animate-spin', 'inline-block');
     setGlobalLoading(true, isInitial ? '正在載入最新經費總覽、簽證號與簽付紀錄...' : '正在重新同步試算表資料...');
+    setActionOverlay(
+      true,
+      isInitial ? '正在載入系統資料...' : '🔄 正在重新同步試算表...',
+      '正在讀取最新經費總覽、簽證號與簽付紀錄，請稍候並勿操作畫面。'
+    );
     try {
       const res = await callGasApi('getInitialData', {});
       if (!res || !res.success) {
@@ -537,6 +552,9 @@
       showToast('資料載入失敗：' + err.message, 'error');
     } finally {
       setGlobalLoading(false);
+      setActionOverlay(false);
+      if (refreshBtn) refreshBtn.disabled = false;
+      if (refreshIcon) refreshIcon.classList.remove('animate-spin', 'inline-block');
     }
   }
 
@@ -1185,6 +1203,14 @@
     const bCode = (prefill && prefill.baseCode) || '';
     setSelectedVoucherBase(bCode);
 
+    const mChk = document.getElementById('f_manualVoucherEnable');
+    const mBox = document.getElementById('manualVoucherCodeInputBox');
+    const mInp = document.getElementById('f_customVoucherCode');
+    if (mChk) mChk.checked = false;
+    if (mBox) mBox.classList.add('hidden');
+    if (mInp) mInp.value = '';
+    updateManualVoucherPreview();
+
     document.getElementById('f_summary').value = (prefill && prefill.summary) || '';
 
     // 重建受款人卡片
@@ -1235,6 +1261,13 @@
 
     document.getElementById('f_source').value = voucher.source || '';
     setSelectedVoucherBase(voucher.baseCode || voucher.code3 || '');
+    const mChk = document.getElementById('f_manualVoucherEnable');
+    const mBox = document.getElementById('manualVoucherCodeInputBox');
+    const mInp = document.getElementById('f_customVoucherCode');
+    if (mChk) mChk.checked = false;
+    if (mBox) mBox.classList.add('hidden');
+    if (mInp) mInp.value = voucher.voucherCode || '';
+    updateManualVoucherPreview();
     document.getElementById('f_summary').value = voucher.summary || '';
 
     const container = document.getElementById('payeesContainer');
@@ -1400,6 +1433,38 @@
     }
   }
 
+  function normalizeStaffGroup(unit) {
+    const u = String(unit || '').trim();
+    if (!u) return '其他人員';
+    return u.replace(/長$/, '') || u;
+  }
+
+  function updateManualVoucherPreview() {
+    const preview = document.getElementById('manualVoucherCodePreview');
+    const inp = document.getElementById('f_customVoucherCode');
+    const baseCode = (document.getElementById('f_voucherBaseCode') && document.getElementById('f_voucherBaseCode').value.trim()) || '';
+    if (!preview || !inp) return;
+    const raw = inp.value.replace(/\s+/g, '').trim();
+    if (!raw) {
+      preview.textContent = '勾選後送出時將改用上方指定號碼（仍會自動檢查不可重複）';
+      preview.className = 'text-[11px] text-purple-700';
+      return;
+    }
+    if (/^\d{3}$/.test(raw) && baseCode) {
+      preview.textContent = '將套用簽付號：' + baseCode + raw;
+      preview.className = 'text-[11px] text-emerald-700 font-semibold';
+    } else if (/^\d+-\d+-\d{10}$/.test(raw)) {
+      const okBase = !baseCode || raw.slice(0, 15) === baseCode;
+      preview.textContent = okBase
+        ? ('將套用簽付號：' + raw)
+        : ('⚠️ 前 15 碼（' + raw.slice(0, 15) + '）與所選科目（' + baseCode + '）不一致');
+      preview.className = 'text-[11px] font-semibold ' + (okBase ? 'text-emerald-700' : 'text-red-600');
+    } else {
+      preview.textContent = '⚠️ 請輸入 3 碼流水號（如 058）或完整 18 碼簽付號';
+      preview.className = 'text-[11px] text-amber-700 font-semibold';
+    }
+  }
+
   // 建立單張受款人明細卡片
   function addPayeeCard(prefill) {
     state.payeeCardCounter++;
@@ -1429,15 +1494,43 @@
     card.id = cid;
     card.className = 'payee-card rounded-xl border border-slate-300 bg-slate-50/60 p-4 sm:p-5 space-y-4 relative';
 
-    // 同仁代墊快捷按鈕列
-    const staffChips = (state.staffList || []).map(function (st) {
+    // 同仁代墊快捷按鈕列：預設僅顯示同組人員，其他組別收納至可展開區塊
+    const myGroup = normalizeStaffGroup(state.user && state.user.unit);
+    const sameGroupStaff = [];
+    const otherGroupsMap = {};
+    (state.staffList || []).forEach(function (st) {
+      const g = normalizeStaffGroup(st.unit);
+      if (g === myGroup) {
+        sameGroupStaff.push(st);
+      } else {
+        if (!otherGroupsMap[g]) otherGroupsMap[g] = [];
+        otherGroupsMap[g].push(st);
+      }
+    });
+    const renderStaffChip = function (st) {
       const isMe = state.user && st.name === state.user.username;
       return '<button type="button" class="staff-advance-chip px-2.5 py-1 rounded-full text-xs font-semibold border transition ' +
         (isMe ? 'bg-blue-600 text-white border-blue-600' : 'bg-white text-slate-700 border-slate-300 hover:border-blue-500') +
         '" data-name="' + esc(st.name + '代墊') + '">' +
         (isMe ? '🙋 本人：' : '') + esc(st.name + '代墊') +
       '</button>';
-    }).join('');
+    };
+    const sameChipsHtml = (sameGroupStaff.length > 0 ? sameGroupStaff : (state.staffList || [])).map(renderStaffChip).join('');
+    const otherGroupNames = sameGroupStaff.length > 0 ? Object.keys(otherGroupsMap) : [];
+    const otherGroupsHtml = otherGroupNames.length > 0
+      ? '<details class="pt-1.5 border-t border-emerald-200/70">' +
+          '<summary class="cursor-pointer text-[11px] font-semibold text-emerald-800 hover:underline select-none">▸ 展開其他組別人員（' + esc(otherGroupNames.join('、')) + '）</summary>' +
+          '<div class="mt-2 space-y-2">' +
+            otherGroupNames.map(function (gName) {
+              return '<div class="flex flex-wrap items-center gap-1.5">' +
+                '<span class="text-[11px] font-semibold text-emerald-900 bg-emerald-100/80 px-2 py-0.5 rounded">' + esc(gName) + '</span>' +
+                otherGroupsMap[gName].map(renderStaffChip).join('') +
+              '</div>';
+            }).join('') +
+          '</div>' +
+        '</details>'
+      : '';
+    const staffChips = '<div class="flex flex-wrap gap-1.5">' + sameChipsHtml + '</div>' + otherGroupsHtml;
 
     card.innerHTML =
       '<div class="flex items-center justify-between border-b border-slate-200 pb-2.5">' +
@@ -1508,8 +1601,8 @@
 
       '<!-- 郵局代墊專屬同仁快選列 -->' +
       '<div class="py-advance-chips-box hidden p-3 rounded-lg bg-emerald-50 border border-emerald-200 space-y-1.5">' +
-        '<div class="text-xs font-semibold text-emerald-900">📮 已選臺南郵局代墊：點選下方同仁自動帶入「OOO代墊」（或自行輸入姓名，系統會自動補上「代墊」）：</div>' +
-        '<div class="flex flex-wrap gap-1.5">' + staffChips + '</div>' +
+        '<div class="text-xs font-semibold text-emerald-900">📮 已選臺南郵局代墊：點選下方同組同仁自動帶入「OOO代墊」（其他組別可展開選擇）：</div>' +
+        staffChips +
       '</div>' +
 
       '<!-- 已建檔廠商免填提示列 -->' +
@@ -2017,6 +2110,26 @@
       });
     }
 
+    // 檢查管理員／審核者手動指定／修改簽付號
+    let customVoucherCode = '';
+    const manualChk = document.getElementById('f_manualVoucherEnable');
+    const manualInp = document.getElementById('f_customVoucherCode');
+    if ((isReviewer() || isTrialUser()) && manualChk && manualChk.checked) {
+      let rawCustom = String((manualInp && manualInp.value) || '').replace(/\s+/g, '').trim();
+      if (/^\d{3}$/.test(rawCustom)) rawCustom = baseCode + rawCustom;
+      if (!/^\d+-\d+-\d{10}$/.test(rawCustom)) {
+        showToast('手動簽付號格式錯誤，請輸入 3 碼流水號（如 058）或完整 18 碼簽付號。', 'error');
+        if (manualInp) manualInp.focus();
+        return;
+      }
+      if (rawCustom.slice(0, 15) !== baseCode) {
+        showToast('手動簽付號前 15 碼須與所選科目（' + baseCode + '）一致。', 'error');
+        if (manualInp) manualInp.focus();
+        return;
+      }
+      customVoucherCode = rawCustom;
+    }
+
     if (state.isBusy) return;
     const submitBtn = document.getElementById('submitVoucherBtn');
     const submitTxt = document.getElementById('submitVoucherBtnText');
@@ -2036,6 +2149,7 @@
         source: source,
         method: method,
         baseCode: baseCode,
+        customVoucherCode: customVoucherCode,
         summary: summary,
         payees: payeesPayload,
         originalVoucherCode: state.editingOriginalCode,
@@ -2065,9 +2179,18 @@
             return;
           }
           const origCode = state.vouchers[idx].voucherCode;
-          targetCode = (origCode && origCode.indexOf(baseCode) === 0)
-            ? origCode
-            : trialAllocateNextCode(baseCode, origCode);
+          if (customVoucherCode) {
+            const dup = state.vouchers.find(function (v) { return v.voucherCode === customVoucherCode && v.voucherCode !== origCode; });
+            if (dup) {
+              showToast('指定的簽付號 ' + customVoucherCode + ' 已被使用，請改用其他號碼。', 'error');
+              return;
+            }
+            targetCode = customVoucherCode;
+          } else {
+            targetCode = (origCode && origCode.indexOf(baseCode) === 0)
+              ? origCode
+              : trialAllocateNextCode(baseCode, origCode);
+          }
 
           const updatedV = Object.assign({}, state.vouchers[idx], {
             groupKey: targetCode,
@@ -2086,7 +2209,16 @@
           });
           state.vouchers[idx] = updatedV;
         } else {
-          targetCode = trialAllocateNextCode(baseCode, null);
+          if (customVoucherCode) {
+            const dupNew = state.vouchers.find(function (v) { return v.voucherCode === customVoucherCode; });
+            if (dupNew) {
+              showToast('指定的簽付號 ' + customVoucherCode + ' 已被使用，請改用其他號碼。', 'error');
+              return;
+            }
+            targetCode = customVoucherCode;
+          } else {
+            targetCode = trialAllocateNextCode(baseCode, null);
+          }
           const newV = {
             groupKey: targetCode,
             voucherCode: targetCode,
@@ -2446,24 +2578,24 @@
     updateSelCount();
   }
 
-  async function executeApproveVouchers(groupKeys) {
+  async function executeApproveVouchers(groupKeys, overrideSendDate) {
     if (!isReviewer() && !isTrialUser()) {
       showToast('僅審核者或管理員可執行核准押日！', 'error');
-      return;
+      return false;
     }
-    const sendDate = document.getElementById('approveSendDateInput').value;
+    const sendDate = overrideSendDate || document.getElementById('approveSendDateInput').value;
     if (!sendDate) {
       showToast('請先選擇「送出動支單日期」。', 'error');
-      return;
+      return false;
     }
-    if (!groupKeys || groupKeys.length === 0) return;
+    if (!groupKeys || groupKeys.length === 0) return false;
 
     const trialMode = isTrialUser();
     const confirmMsg =
       (trialMode ? '🧪 [體驗模式] 此操作僅於目前瀏覽器模擬鎖定與月實支試算，絕不會寫入試算表。\n\n' : '') +
       '確定要核准這 ' + groupKeys.length + ' 張簽付單，並押上送出動支單日期「' + sendDate + '（' + isoToRoc(sendDate) + '）」嗎？\n\n' +
       '⚠️ 核准後案件將正式鎖定為唯讀（僅可搜尋檢視，不可再修改或刪除），並立即計入經費統計表當月實支。';
-    if (!confirm(confirmMsg)) return;
+    if (!confirm(confirmMsg)) return false;
 
     if (trialMode) {
       if (!state.trialBaseline) captureTrialBaseline();
@@ -2487,10 +2619,10 @@
       state.selectedPendingSet = {};
       trialRecomputeClientState();
       showToast('🧪 [體驗模式] 已模擬核准 ' + hit + ' 張動支單並鎖定為唯讀（未寫入試算表）！', 'success');
-      return;
+      return true;
     }
 
-    if (state.isBusy) return;
+    if (state.isBusy) return false;
     setActionOverlay(
       true,
       '正在核准並押上送出動支單日期...',
@@ -2503,13 +2635,15 @@
       });
       if (!res || !res.success) {
         showToast((res && res.error) || '審核失敗', 'error');
-        return;
+        return false;
       }
       state.selectedPendingSet = {};
       if (res.data) applyInitialData(res.data);
       showToast(res.message || '核准完成！', 'success');
+      return true;
     } catch (err) {
       showToast('審核連線失敗：' + err.message, 'error');
+      return false;
     } finally {
       setActionOverlay(false);
     }
@@ -2557,7 +2691,24 @@
       );
     }).join('');
 
+    const quickApproveBarHtml = (!voucher.isApproved && (isReviewer() || isTrialUser()))
+      ? '<div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-3">' +
+          '<div class="text-xs sm:text-sm text-emerald-950 font-semibold">' +
+            '<span>' + (isTrialUser() ? '🧪 體驗模式：可測試核准押日' : '✅ 管理員／審核者快速核准') + '</span>' +
+            '<div class="text-[11px] font-normal text-emerald-800 mt-0.5">押上「送出動支單日期」後將計入當月實支並鎖定為唯讀</div>' +
+          '</div>' +
+          '<div class="flex flex-wrap items-center gap-2">' +
+            '<div class="flex flex-col items-end">' +
+              '<input type="date" id="modalQuickApproveDate" class="form-input !py-1.5 text-xs sm:text-sm bg-white" value="' + esc(todayIso()) + '" />' +
+              '<span id="modalQuickApproveRoc" class="text-[10.5px] text-emerald-700 font-medium mt-0.5">' + esc(isoToRoc(todayIso())) + '</span>' +
+            '</div>' +
+            '<button type="button" id="modalQuickApproveBtn" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm whitespace-nowrap">✅ 核准押日</button>' +
+          '</div>' +
+        '</div>'
+      : '';
+
     document.getElementById('detailModalBody').innerHTML =
+      quickApproveBarHtml +
       '<div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-blue-50/50 p-4 rounded-xl border border-blue-100 text-xs sm:text-sm">' +
         '<div><span class="text-slate-500">經費來源：</span><strong class="text-slate-800">' + esc(voucher.source || '(未指定專案)') + '</strong></div>' +
         '<div><span class="text-slate-500">動支方式：</span><strong class="text-slate-800">' + esc(voucher.method || '-') + '</strong></div>' +
@@ -2599,6 +2750,29 @@
       document.getElementById('modalDeleteBtn').onclick = function () {
         handleDeleteVoucher(voucher);
       };
+      const qaDateEl = document.getElementById('modalQuickApproveDate');
+      const qaRocEl = document.getElementById('modalQuickApproveRoc');
+      const qaBtnEl = document.getElementById('modalQuickApproveBtn');
+      if (qaDateEl && qaRocEl) {
+        qaDateEl.onchange = function () {
+          qaRocEl.textContent = qaDateEl.value ? isoToRoc(qaDateEl.value) : '';
+        };
+      }
+      if (qaBtnEl && qaDateEl) {
+        qaBtnEl.onclick = async function () {
+          const sendDate = qaDateEl.value;
+          if (!sendDate) {
+            showToast('請先選擇「送出動支單日期」。', 'error');
+            return;
+          }
+          const key = voucher.voucherCode || voucher.groupKey;
+          const approvedOk = await executeApproveVouchers([key], sendDate);
+          if (approvedOk) {
+            const latest = state.vouchers.find(function (v) { return v.groupKey === voucher.groupKey || (voucher.voucherCode && v.voucherCode === voucher.voucherCode); });
+            if (latest) openDetailModal(latest, false);
+          }
+        };
+      }
     }
     document.getElementById('modalCloneBtn').onclick = function () {
       cloneVoucherToForm(voucher);
@@ -2884,7 +3058,7 @@
                 '<td style="text-align:center;font-size:9.5pt">申請日期</td>' +
                 '<td style="text-align:center;font-size:9.5pt">' + esc(rocDate) + '</td>' +
                 '<td style="text-align:center;font-size:9.5pt">估辦日期</td>' +
-                '<td style="text-align:center;font-size:9.5pt">' + esc(pd.evalDate || '') + '</td>' +
+                '<td style="text-align:center;font-size:9.5pt"></td>' +
               '</tr>' +
             '</table>' +
 
@@ -2930,9 +3104,9 @@
               '<colgroup><col style="width:11%" /><col style="width:15%" /><col style="width:11%" /><col style="width:20%" /><col style="width:10%" /><col style="width:33%" /></colgroup>' +
               '<tr style="height:6.5mm">' +
                 '<td style="text-align:center;font-size:9.5pt">交貨日期</td>' +
-                '<td style="font-size:9pt">' + esc(pd.deliveryDate || '') + '</td>' +
+                '<td style="font-size:9pt"></td>' +
                 '<td style="text-align:center;font-size:9.5pt">交貨地點</td>' +
-                '<td style="font-size:9pt">' + esc(pd.deliveryPlace || '') + '</td>' +
+                '<td style="font-size:9pt"></td>' +
                 '<td style="text-align:center;font-size:9.5pt">支付方式</td>' +
                 '<td style="font-size:9.5pt">' + esc(payMethodCell) + '</td>' +
               '</tr>' +
@@ -3143,10 +3317,8 @@
       deliveryPlace: saved.deliveryPlace || ''
     };
 
-    document.getElementById('pd_reason').value = state.currentPrintDetails.reason;
-    document.getElementById('pd_evalDate').value = state.currentPrintDetails.evalDate;
-    document.getElementById('pd_deliveryDate').value = state.currentPrintDetails.deliveryDate;
-    document.getElementById('pd_deliveryPlace').value = state.currentPrintDetails.deliveryPlace;
+    const reasonEl = document.getElementById('pd_reason');
+    if (reasonEl) reasonEl.value = state.currentPrintDetails.reason;
 
     switchPrintModalTab('preview');
     renderPurchaseItemsEditor();
@@ -3396,6 +3568,9 @@
       const kw = normText(kwRaw);
       const pm = (state.budgetOverview && state.budgetOverview.projectMap) || {};
       const matched = state.expenseSources.filter(function (s) {
+        if (!s || s.indexOf('───') !== -1 || s.indexOf('已結案') !== -1) return false;
+        const pInfo = pm[s];
+        if (pInfo && pInfo.status === '結案') return false;
         return !kw || normText(s).indexOf(kw) !== -1;
       });
       srcDd.innerHTML = matched.map(function (s) {
@@ -3618,17 +3793,29 @@
       renderPrintPaper();
     });
 
-    [
-      ['pd_reason', 'reason'],
-      ['pd_evalDate', 'evalDate'],
-      ['pd_deliveryDate', 'deliveryDate'],
-      ['pd_deliveryPlace', 'deliveryPlace']
-    ].forEach(function (pair) {
-      document.getElementById(pair[0]).addEventListener('input', function (ev) {
-        state.currentPrintDetails[pair[1]] = ev.target.value;
+    const mChkBind = document.getElementById('f_manualVoucherEnable');
+    const mBoxBind = document.getElementById('manualVoucherCodeInputBox');
+    const mInpBind = document.getElementById('f_customVoucherCode');
+    if (mChkBind && mBoxBind) {
+      mChkBind.addEventListener('change', function () {
+        mBoxBind.classList.toggle('hidden', !mChkBind.checked);
+        if (mChkBind.checked && mInpBind) {
+          updateManualVoucherPreview();
+          mInpBind.focus();
+        }
+      });
+    }
+    if (mInpBind) {
+      mInpBind.addEventListener('input', updateManualVoucherPreview);
+    }
+
+    const pdReasonEl = document.getElementById('pd_reason');
+    if (pdReasonEl) {
+      pdReasonEl.addEventListener('input', function (ev) {
+        state.currentPrintDetails.reason = ev.target.value;
         renderPrintPaper();
       });
-    });
+    }
 
     // --- 關閉 Modal 通用處理 ---
     document.querySelectorAll('.close-modal-btn').forEach(function (btn) {
