@@ -606,11 +606,14 @@
                 </h2>
                 <p class="text-xs text-slate-500 mt-0.5">同一張動支單若有多位講師或受款人，請點選右方「＋ 新增同案受款人」，系統將共用同一組 18 碼簽付號並自動加總簽證號總額 (AE欄)。</p>
               </div>
-              <div class="flex items-center gap-3">
+              <div class="flex flex-wrap items-center gap-2 sm:gap-3">
                 <div class="text-right">
                   <div class="text-[11px] text-slate-500">本單簽證號總額 (AE欄)</div>
                   <div id="formTotalAmountDisplay" class="text-xl font-bold text-blue-700">NT$ 0</div>
                 </div>
+                <button type="button" id="openTempPayeesModalBtn" class="px-3 py-2 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-800 border border-indigo-200 text-sm font-semibold shadow-sm inline-flex items-center gap-1">
+                  🛒 暫存受款人 (<span id="tempPayeesCountBadge">0</span>)
+                </button>
                 <button type="button" id="addPayeeCardBtn" class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm inline-flex items-center gap-1">
                   ＋ 新增同案受款人
                 </button>
@@ -1115,6 +1118,26 @@
           </table>
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- Modal E：🛒 我的雲端暫存受款人（購物車模式，PropertiesService） -->
+  <!-- ===================================================================== -->
+  <div id="tempPayeesModal" class="modal-backdrop">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 bg-indigo-50 flex items-center justify-between gap-3">
+        <div>
+          <h3 class="text-lg font-bold text-indigo-950">🛒 我的雲端暫存受款人口袋</h3>
+          <p class="text-xs text-indigo-800 mt-0.5">跨電腦雲端同步（不佔用試算表分頁）、依個人帳號隔離；點選「帶入表單」不會自動清空，可隨時重複使用或刪除。</p>
+        </div>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="tempPayeesModal">&times;</button>
+      </div>
+      <div class="p-4 border-b border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+        <input type="text" id="tempPayeeSearchInput" class="form-input max-w-sm" placeholder="搜尋暫存受款人姓名、銀行、統編..." />
+        <span class="text-xs text-slate-500">上限 30 筆；於表單受款人卡片按「⭐ 存至暫存」或勾選送出時一併暫存即可加入</span>
+      </div>
+      <div id="tempPayeesListContainer" class="p-4 overflow-y-auto flex-1 space-y-2.5"></div>
     </div>
   </div>
 

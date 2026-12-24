@@ -131,6 +131,7 @@
     nextAddSub2Map: {},
     recoverUsedByCode3: {},
     internalTransfers: [],
+    tempPayees: [],
     addSubMode: 'SINGLE',
     currentTransferProject: null,
     budgetOverview: null,
@@ -606,6 +607,9 @@
     state.nextAddSub2Map = data.nextAddSub2Map || {};
     state.recoverUsedByCode3 = data.recoverUsedByCode3 || {};
     state.internalTransfers = data.internalTransfers || [];
+    if (Array.isArray(data.tempPayees)) {
+      state.tempPayees = data.tempPayees;
+    }
     state.budgetOverview = data.budgetOverview || null;
     if (data.spreadsheetId) state.spreadsheetId = data.spreadsheetId;
 
@@ -627,6 +631,7 @@
     document.getElementById('pendingCountBadge').textContent = pendingCount;
     const itBadge = document.getElementById('internalTransferCountBadge');
     if (itBadge) itBadge.textContent = state.internalTransfers.length;
+    updateTempPayeeBadge();
 
     populateFormStaticOptions();
     populateFilterDropdowns();
@@ -1756,12 +1761,16 @@
     const staffChips = '<div class="flex flex-wrap gap-1.5">' + sameChipsHtml + '</div>' + otherGroupsHtml;
 
     card.innerHTML =
-      '<div class="flex items-center justify-between border-b border-slate-200 pb-2.5">' +
+      '<div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-2.5">' +
         '<div class="flex items-center gap-2">' +
           '<span class="payee-idx-title font-bold text-slate-800 text-sm">受款人 #1</span>' +
           '<span class="py-mode-badge px-2 py-0.5 text-xs rounded-full font-semibold"></span>' +
         '</div>' +
-        '<button type="button" class="remove-payee-btn text-xs font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1 rounded border border-red-200">✕ 移除此受款人</button>' +
+        '<div class="flex flex-wrap items-center gap-1.5">' +
+          '<button type="button" class="py-pick-temp-btn text-xs font-semibold text-indigo-800 bg-indigo-50 hover:bg-indigo-100 px-2.5 py-1 rounded border border-indigo-200">🛒 帶入暫存</button>' +
+          '<button type="button" class="py-save-temp-btn text-xs font-semibold text-amber-800 bg-amber-50 hover:bg-amber-100 px-2.5 py-1 rounded border border-amber-200">⭐ 存至暫存</button>' +
+          '<button type="button" class="remove-payee-btn text-xs font-semibold text-red-600 hover:bg-red-50 px-2.5 py-1 rounded border border-red-200">✕ 移除此受款人</button>' +
+        '</div>' +
       '</div>' +
 
       '<div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">' +
@@ -1876,6 +1885,13 @@
           '<label class="form-label">銀行帳號 (Q欄，純數字免破折號) <span class="py-req-star text-red-500">*</span></label>' +
           '<input type="text" class="form-input py-accno font-mono" value="' + esc(initAccNo) + '" placeholder="自動過濾空白與 - 符號，保留前導0" />' +
         '</div>' +
+      '</div>' +
+
+      '<div class="pt-2 border-t border-slate-200/70 flex items-center justify-between">' +
+        '<label class="inline-flex items-center gap-1.5 text-xs text-indigo-800 cursor-pointer select-none">' +
+          '<input type="checkbox" class="py-autosave-temp w-3.5 h-3.5 rounded border-indigo-300 text-indigo-600" />' +
+          '<span>⭐ 送出本單時，一併存入「我的雲端暫存受款人」（方便同活動跨單重複帶入）</span>' +
+        '</label>' +
       '</div>';
 
     container.appendChild(card);
@@ -1966,6 +1982,22 @@
       card.remove();
       updateFormHintsAndTotals();
     };
+
+    // 帶入暫存 / 存至暫存（雲端暫存受款人口袋）
+    const pickTempBtn = card.querySelector('.py-pick-temp-btn');
+    if (pickTempBtn) {
+      pickTempBtn.onclick = function () {
+        state.activeTempTargetCardId = card.id;
+        renderTempPayeesModal();
+        openModal('tempPayeesModal');
+      };
+    }
+    const saveTempBtn = card.querySelector('.py-save-temp-btn');
+    if (saveTempBtn) {
+      saveTempBtn.onclick = function () {
+        saveCardToTempPayees(card);
+      };
+    }
 
     // 附記事項明細聯動（統一發票／普通收據／其他）
     const noteTypeSel = card.querySelector('.py-notetype');
@@ -2398,6 +2430,11 @@
         customVoucherCode: customVoucherCode,
         summary: summary,
         payees: payeesPayload,
+        saveTempPayeeIndices: Array.from(cards).reduce(function (acc, c, i) {
+          const chk = c.querySelector('.py-autosave-temp');
+          if (chk && chk.checked) acc.push(i);
+          return acc;
+        }, []),
         originalVoucherCode: state.editingOriginalCode,
         sheetRow: state.editingFallbackRow
       };
@@ -2503,6 +2540,19 @@
             payees: payeesPayload.map(function (p) { return Object.assign({ sheetRow: -1, serialNo: '' }, p); })
           };
           state.vouchers.unshift(newV);
+        }
+
+        if (reqPayload.saveTempPayeeIndices.length > 0) {
+          reqPayload.saveTempPayeeIndices.forEach(function (i) {
+            const p = payeesPayload[i];
+            if (!p) return;
+            const localItem = Object.assign({ id: 'tp_sim_' + Date.now() + '_' + i, updatedAt: todayStr + ' (模擬)' }, p);
+            state.tempPayees = state.tempPayees.filter(function (ex) {
+              return !(ex.payeeName === localItem.payeeName && ex.accountNo === localItem.accountNo && ex.hasProfile === localItem.hasProfile);
+            });
+            state.tempPayees.unshift(localItem);
+          });
+          updateTempPayeeBadge();
         }
 
         trialRecomputeClientState();
@@ -4182,17 +4232,217 @@
     const itForm = document.getElementById('internalTransferForm');
     if (itForm) itForm.onsubmit = handleInternalTransferSubmit;
 
+    // --- 雲端暫存受款人口袋事件 ---
+    const openTempBtn = document.getElementById('openTempPayeesModalBtn');
+    if (openTempBtn) {
+      openTempBtn.onclick = function () {
+        state.activeTempTargetCardId = '';
+        renderTempPayeesModal();
+        openModal('tempPayeesModal');
+      };
+    }
+    const tempSearchInp = document.getElementById('tempPayeeSearchInput');
+    if (tempSearchInp) tempSearchInp.oninput = renderTempPayeesModal;
+
     // --- 關閉 Modal 通用處理 ---
     document.querySelectorAll('.close-modal-btn').forEach(function (btn) {
       btn.onclick = function () { closeModal(btn.getAttribute('data-close')); };
     });
-    ['detailModal', 'printModal', 'internalTransferModal', 'internalTransferHistoryModal'].forEach(function (mid) {
+    ['detailModal', 'printModal', 'internalTransferModal', 'internalTransferHistoryModal', 'tempPayeesModal'].forEach(function (mid) {
       const backdrop = document.getElementById(mid);
       if (backdrop) {
         backdrop.addEventListener('click', function (ev) {
           if (ev.target === backdrop) closeModal(mid);
         });
       }
+    });
+  }
+
+  // =========================================================================
+  // --- 雲端暫存受款人口袋（購物車模式，PropertiesService 個人雲端同步） ---
+  // =========================================================================
+
+  function updateTempPayeeBadge() {
+    const el = document.getElementById('tempPayeesCountBadge');
+    if (el) el.textContent = (state.tempPayees || []).length;
+  }
+
+  function extractPayeeDataFromCard(card) {
+    const hasProfile = card.querySelector('.py-has-profile').value.trim() || '否';
+    let payeeName = card.querySelector('.py-name').value.trim();
+    if (hasProfile === POST_OFFICE_PAYEE && payeeName && !payeeName.endsWith('代墊')) {
+      payeeName += '代墊';
+    }
+    return {
+      hasProfile: hasProfile,
+      payeeName: payeeName,
+      taxOrId: card.querySelector('.py-taxid').value.trim().toUpperCase(),
+      phone: card.querySelector('.py-phone').value.trim(),
+      payeeEmail: card.querySelector('.py-email').value.trim(),
+      address: card.querySelector('.py-address').value.trim(),
+      bankBranch: card.querySelector('.py-bank').value.trim(),
+      accountName: payeeName,
+      accountNo: card.querySelector('.py-accno').value.replace(/[\s\-]/g, '').trim(),
+      noteType: (card.querySelector('.py-notetype') && card.querySelector('.py-notetype').value) || '統一發票',
+      noteOther: (card.querySelector('.py-noteother') && card.querySelector('.py-noteother').value.trim()) || ''
+    };
+  }
+
+  function applyTempPayeeToCard(card, tp) {
+    if (!card || !tp) return;
+    card.querySelector('.py-has-profile').value = tp.hasProfile || '否';
+    card.querySelector('.py-name').value = tp.payeeName || '';
+    card.querySelector('.py-taxid').value = tp.taxOrId || '';
+    card.querySelector('.py-phone').value = tp.phone || '';
+    card.querySelector('.py-email').value = tp.payeeEmail || '';
+    card.querySelector('.py-address').value = tp.address || '';
+    card.querySelector('.py-bank').value = tp.bankBranch || '';
+    card.querySelector('.py-accname').value = tp.payeeName || '';
+    card.querySelector('.py-accno').value = tp.accountNo || '';
+    const ntSel = card.querySelector('.py-notetype');
+    if (ntSel && tp.noteType) ntSel.value = tp.noteType;
+    const noInp = card.querySelector('.py-noteother');
+    if (noInp) noInp.value = tp.noteOther || '';
+    refreshPayeeCardModeUI(card, Boolean(tp.bankBranch || tp.accountNo || tp.taxOrId));
+    refreshPayeeNoteUI(card);
+    updateFormHintsAndTotals();
+  }
+
+  async function saveCardToTempPayees(card) {
+    const payee = extractPayeeDataFromCard(card);
+    if (!payee.payeeName) {
+      showToast('請先填寫「受款人名稱」後再存入暫存口袋！', 'warn');
+      card.querySelector('.py-name').focus();
+      return;
+    }
+    if (isTrialUser()) {
+      const localItem = Object.assign({ id: 'tp_sim_' + Date.now(), updatedAt: todayIso() + ' (模擬)' }, payee);
+      state.tempPayees = (state.tempPayees || []).filter(function (ex) {
+        return !(ex.payeeName === localItem.payeeName && ex.accountNo === localItem.accountNo && ex.hasProfile === localItem.hasProfile);
+      });
+      state.tempPayees.unshift(localItem);
+      updateTempPayeeBadge();
+      showToast('🧪 [體驗模式] 已模擬存入暫存口袋：「' + payee.payeeName + '」（不會寫入雲端）。', 'success');
+      return;
+    }
+    if (state.isBusy) return;
+    setActionOverlay(true, '正在存入雲端暫存受款人口袋...', '同步儲存至您的個人雲端設定，不佔用試算表空間。');
+    try {
+      const res = await callGasApi('saveTempPayee', { payee: payee });
+      if (!res || !res.success) {
+        showToast((res && res.error) || '暫存失敗', 'error');
+        return;
+      }
+      state.tempPayees = res.tempPayees || [];
+      updateTempPayeeBadge();
+      showToast(res.message || '已存入雲端暫存受款人口袋！', 'success');
+    } catch (err) {
+      showToast('連線失敗：' + err.message, 'error');
+    } finally {
+      setActionOverlay(false);
+    }
+  }
+
+  async function deleteTempPayeeById(id) {
+    if (!id) return;
+    const target = (state.tempPayees || []).find(function (x) { return x.id === id; });
+    if (!confirm('確定要從暫存口袋移除「' + (target ? target.payeeName : '') + '」嗎？')) return;
+    if (isTrialUser()) {
+      state.tempPayees = (state.tempPayees || []).filter(function (x) { return x.id !== id; });
+      updateTempPayeeBadge();
+      renderTempPayeesModal();
+      showToast('🧪 [體驗模式] 已移除模擬暫存受款人。', 'info');
+      return;
+    }
+    if (state.isBusy) return;
+    setActionOverlay(true, '正在移除暫存受款人...', '正在更新您的雲端暫存口袋...');
+    try {
+      const res = await callGasApi('deleteTempPayee', { id: id });
+      if (!res || !res.success) {
+        showToast((res && res.error) || '移除失敗', 'error');
+        return;
+      }
+      state.tempPayees = res.tempPayees || [];
+      updateTempPayeeBadge();
+      renderTempPayeesModal();
+      showToast(res.message || '已移除暫存受款人。', 'success');
+    } catch (err) {
+      showToast('連線失敗：' + err.message, 'error');
+    } finally {
+      setActionOverlay(false);
+    }
+  }
+
+  function renderTempPayeesModal() {
+    const container = document.getElementById('tempPayeesListContainer');
+    if (!container) return;
+    updateTempPayeeBadge();
+    const kw = normText((document.getElementById('tempPayeeSearchInput') && document.getElementById('tempPayeeSearchInput').value) || '');
+    const list = (state.tempPayees || []).filter(function (tp) {
+      if (!kw) return true;
+      return normText((tp.payeeName || '') + ' ' + (tp.hasProfile || '') + ' ' + (tp.bankBranch || '') + ' ' + (tp.accountNo || '') + ' ' + (tp.taxOrId || '')).indexOf(kw) !== -1;
+    });
+
+    if (list.length === 0) {
+      container.innerHTML = '<div class="text-center py-10 text-slate-400 text-sm">' +
+        ((state.tempPayees || []).length === 0
+          ? '目前暫存口袋尚無資料。在表單受款人卡片按「⭐ 存至暫存」或勾選送出時一併存入即可！'
+          : '找不到符合關鍵字的暫存受款人') +
+        '</div>';
+      return;
+    }
+
+    container.innerHTML = list.map(function (tp) {
+      const modeTag = tp.hasProfile === POST_OFFICE_PAYEE
+        ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800">📮 郵局代墊</span>'
+        : (tp.hasProfile && tp.hasProfile !== '否'
+          ? '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-100 text-blue-800">🏢 已建檔</span>'
+          : '<span class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-900">👤 未建檔</span>');
+      return '<div class="p-3.5 rounded-xl border border-slate-200 bg-white hover:border-indigo-300 flex flex-wrap items-center justify-between gap-3">' +
+        '<div class="space-y-1 min-w-[200px] flex-1">' +
+          '<div class="flex flex-wrap items-center gap-2">' +
+            '<span class="font-bold text-slate-800 text-sm">' + esc(tp.payeeName) + '</span>' +
+            modeTag +
+            (tp.updatedAt ? '<span class="text-[11px] text-slate-400">' + esc(tp.updatedAt) + '</span>' : '') +
+          '</div>' +
+          '<div class="text-xs text-slate-600 flex flex-wrap gap-x-3 gap-y-0.5">' +
+            (tp.bankBranch ? '<span>銀行：' + esc(tp.bankBranch) + '</span>' : '') +
+            (tp.accountNo ? '<span class="font-mono">帳號：' + esc(tp.accountNo) + '</span>' : '') +
+            (tp.taxOrId ? '<span class="font-mono">統編/證號：' + esc(tp.taxOrId) + '</span>' : '') +
+            (tp.phone ? '<span>電話：' + esc(tp.phone) + '</span>' : '') +
+          '</div>' +
+        '</div>' +
+        '<div class="flex items-center gap-1.5">' +
+          '<button type="button" class="tp-use-btn px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-sm" data-id="' + esc(tp.id) + '">📥 帶入表單</button>' +
+          '<button type="button" class="tp-del-btn px-2.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold" data-id="' + esc(tp.id) + '">🗑️ 刪除</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    container.querySelectorAll('.tp-use-btn').forEach(function (btn) {
+      btn.onclick = function () {
+        const tp = (state.tempPayees || []).find(function (x) { return x.id === btn.getAttribute('data-id'); });
+        if (!tp) return;
+        let targetCard = state.activeTempTargetCardId ? document.getElementById(state.activeTempTargetCardId) : null;
+        if (!targetCard) {
+          const cards = document.querySelectorAll('#payeesContainer .payee-card');
+          targetCard = Array.from(cards).find(function (c) { return !c.querySelector('.py-name').value.trim(); }) || null;
+        }
+        if (targetCard) {
+          applyTempPayeeToCard(targetCard, tp);
+        } else {
+          addPayeeCard(Object.assign({}, tp, { amount: '' }));
+        }
+        state.activeTempTargetCardId = '';
+        closeModal('tempPayeesModal');
+        showToast('已帶入暫存受款人「' + tp.payeeName + '」（暫存清單仍保留可重複使用）！', 'success');
+      };
+    });
+
+    container.querySelectorAll('.tp-del-btn').forEach(function (btn) {
+      btn.onclick = function () {
+        deleteTempPayeeById(btn.getAttribute('data-id'));
+      };
     });
   }
 
