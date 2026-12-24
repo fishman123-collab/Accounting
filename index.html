@@ -302,7 +302,15 @@
             </div>
           </div>
 
-          <div class="flex items-center gap-2 sm:gap-3">
+          <div class="flex flex-wrap items-center gap-2 sm:gap-2.5">
+            <div class="inline-flex items-center gap-1.5 bg-blue-50/90 border border-blue-200 rounded-lg px-2 py-1">
+              <select id="ctxYearSelect" class="text-xs sm:text-sm font-bold text-blue-900 bg-transparent border-none focus:outline-none cursor-pointer" title="切換年度"></select>
+              <span class="text-blue-300">|</span>
+              <select id="ctxDeptSelect" class="text-xs sm:text-sm font-bold text-blue-900 bg-transparent border-none focus:outline-none cursor-pointer" title="切換組別"></select>
+            </div>
+            <button type="button" id="openNewYearModalBtn" class="hidden px-2.5 py-1.5 text-xs sm:text-sm font-semibold rounded-lg border border-violet-300 bg-violet-50 hover:bg-violet-100 text-violet-800 inline-flex items-center gap-1" title="一鍵建立新年度各組試算表">
+              📅 開啟新年度
+            </button>
             <button type="button" id="refreshAllBtn" class="px-3 py-1.5 text-xs sm:text-sm font-semibold rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 inline-flex items-center gap-1.5">
               <span id="refreshBtnIcon">🔄</span> 重新同步
             </button>
@@ -344,6 +352,14 @@
     <div id="globalLoadingBar" class="hidden bg-blue-50 border-b border-blue-200 py-2.5 px-4 text-center text-sm text-blue-700 font-medium">
       <span class="inline-block w-4 h-4 border-2 border-blue-300 border-t-blue-700 rounded-full animate-spin align-middle mr-2"></span>
       <span id="globalLoadingText">正在從試算表載入最新經費與簽付資料...</span>
+    </div>
+
+    <!-- 跨組別／舊年度／封存唯讀提醒橫幅 -->
+    <div id="contextAlertBanner" class="hidden bg-sky-50 border-b border-sky-300 py-2 px-4 text-xs sm:text-sm text-sky-950">
+      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
+        <span id="contextAlertText" class="font-semibold"></span>
+        <button type="button" id="contextBackToHomeBtn" class="text-xs px-2.5 py-0.5 rounded bg-white border border-sky-300 hover:bg-sky-100 text-sky-900 font-semibold">↺ 切回本人預設</button>
+      </div>
     </div>
 
     <!-- 體驗帳號（沙盒試用模式）安全提示橫幅 -->
@@ -511,18 +527,15 @@
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-12 gap-4">
-              <!-- 建立者 (F欄) - 自動帶入登入者姓名，保留代KEY修改彈性 -->
+              <!-- 建立者 (F欄) - 強制鎖定為登入者帳號姓名 -->
               <div class="md:col-span-4 relative">
                 <label for="f_creator" class="form-label flex items-center justify-between">
-                  <span>建立者 (F欄) <span class="text-red-500">*</span></span>
-                  <button type="button" id="restoreSelfCreatorBtn" class="text-xs text-blue-600 hover:underline font-normal">↺ 設回本人</button>
+                  <span>建立者 (F欄，鎖定登入者) <span class="text-red-500">*</span></span>
                 </label>
                 <div class="relative" id="creatorComboWrap">
-                  <input type="text" id="f_creator" class="form-input pr-8" placeholder="自動帶入登入者，可改選代KEY同仁" autocomplete="off" />
-                  <button type="button" id="toggleCreatorListBtn" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600">▼</button>
-                  <div id="creatorDropdown" class="combo-dropdown hidden"></div>
+                  <input type="text" id="f_creator" class="form-input bg-slate-100 text-slate-700 font-semibold cursor-not-allowed" readonly />
                 </div>
-                <p class="text-[11px] text-slate-500 mt-1">預設帶入您的登入姓名，若為代 KEY 可直接點選或輸入其他同仁姓名。</p>
+                <p class="text-[11px] text-slate-500 mt-1">鎖定為目前登入帳號姓名（修改時保留原建立者，並於 AJ 欄記錄最後修改者）。</p>
               </div>
 
               <!-- 動支方式 (E欄) -->
@@ -1152,6 +1165,46 @@
         <span class="text-xs text-slate-500">上限 30 筆；於表單受款人卡片按「⭐ 存至暫存」或勾選送出時一併暫存即可加入</span>
       </div>
       <div id="tempPayeesListContainer" class="p-4 overflow-y-auto flex-1 space-y-2.5"></div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- Modal F：📅 管理員專用「一鍵開啟新年度」 (#newYearModal) -->
+  <!-- ===================================================================== -->
+  <div id="newYearModal" class="modal-backdrop">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-lg overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="px-6 py-4 border-b border-slate-200 bg-violet-50 flex items-center justify-between">
+        <div>
+          <h3 class="text-lg font-bold text-violet-950">📅 一鍵開啟新年度各組試算表</h3>
+          <p class="text-xs text-violet-800 mt-0.5">自動建立標準 7 分頁乾淨試算表（保留原生公式），並自動註冊 ID 至「系統資料庫清單」。</p>
+        </div>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="newYearModal">&times;</button>
+      </div>
+      <form id="newYearForm" class="p-6 space-y-4 overflow-y-auto" novalidate>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label for="ny_targetYear" class="form-label">新年度（民國 3 碼）<span class="text-red-500">*</span></label>
+            <input type="text" id="ny_targetYear" class="form-input font-mono" maxlength="3" placeholder="例如：117" />
+          </div>
+          <div>
+            <label for="ny_sourceYear" class="form-label">複製科目結構來源年度</label>
+            <select id="ny_sourceYear" class="form-select"></select>
+          </div>
+        </div>
+        <div>
+          <label for="ny_budgetCode" class="form-label">預設預算科目代碼（動支單列印用）</label>
+          <input type="text" id="ny_budgetCode" class="form-input font-mono" placeholder="例如：117-1-0253261100" />
+        </div>
+        <div>
+          <div class="form-label mb-1.5">選擇要建立的組別</div>
+          <div id="ny_deptCheckboxes" class="grid grid-cols-2 gap-2 text-xs sm:text-sm"></div>
+        </div>
+        <div id="ny_resultBox" class="hidden p-3 rounded-lg bg-emerald-50 border border-emerald-200 text-xs text-emerald-900 space-y-1"></div>
+        <div class="flex justify-end gap-2 pt-2 border-t border-slate-200">
+          <button type="button" class="close-modal-btn px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-sm font-semibold" data-close="newYearModal">取消</button>
+          <button type="submit" id="submitNewYearBtn" class="px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold shadow-sm">🚀 立即建立並註冊</button>
+        </div>
+      </form>
     </div>
   </div>
 

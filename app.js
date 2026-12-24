@@ -136,6 +136,10 @@
     currentTransferProject: null,
     budgetOverview: null,
     spreadsheetId: '13MdWvpfXDd37HEJHHaVF4CuufxObimVmmk7o-BedYLI',
+    activeYear: '',
+    activeDept: '',
+    activeContext: null,
+    databases: [],
     banksIndex: [], // [{ canonical, code, name, searchNorm, searchCompact }]
     banksLoaded: false,
 
@@ -254,11 +258,17 @@
       throw new Error('尚未設定 GAS 網頁應用程式網址 (GAS_WEB_APP_URL)。');
     }
     const opts = extraOpts || {};
+    const rawPayload = payload || {};
+    const mergedPayload = Object.assign({}, rawPayload);
+    if (action !== 'googleLogin' && action !== 'logout' && action !== 'validateSession' && action !== 'getBankDirectory') {
+      if (mergedPayload.year === undefined && state.activeYear) mergedPayload.year = state.activeYear;
+      if (mergedPayload.dept === undefined && state.activeDept) mergedPayload.dept = state.activeDept;
+    }
     const bodyObj = {
       action: action,
       sessionId: opts.sessionId !== undefined ? opts.sessionId : state.sessionId,
       idToken: opts.idToken !== undefined ? opts.idToken : state.idToken,
-      payload: payload || {}
+      payload: mergedPayload
     };
 
     // 使用 text/plain;charset=utf-8 避免跨網域 CORS OPTIONS 預檢失敗
@@ -530,6 +540,102 @@
     if (navAddSub) {
       navAddSub.classList.toggle('hidden', !(isReviewer() || trialMode));
     }
+    const nyBtn = document.getElementById('openNewYearModalBtn');
+    if (nyBtn) {
+      nyBtn.classList.toggle('hidden', !(state.user && state.user.role === '管理員'));
+    }
+  }
+
+  function renderContextSelectors() {
+    const yrSel = document.getElementById('ctxYearSelect');
+    const dpSel = document.getElementById('ctxDeptSelect');
+    if (!yrSel || !dpSel) return;
+    const dbs = Array.isArray(state.databases) ? state.databases : [];
+    if (dbs.length === 0) return;
+
+    const years = [];
+    dbs.forEach(function (d) {
+      if (d.year && years.indexOf(d.year) === -1) years.push(d.year);
+    });
+    years.sort(function (a, b) { return (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0); });
+
+    const curYr = state.activeYear && years.indexOf(state.activeYear) !== -1 ? state.activeYear : years[0];
+    yrSel.innerHTML = years.map(function (y) {
+      const hasArch = dbs.filter(function (x) { return x.year === y; }).every(function (x) { return x.status === '封存'; });
+      return '<option value="' + esc(y) + '">' + esc(y) + '年度' + (hasArch ? '(封存)' : '') + '</option>';
+    }).join('');
+    yrSel.value = curYr;
+
+    const deptsForYr = dbs.filter(function (d) { return d.year === curYr; });
+    const curDp = (state.activeDept && deptsForYr.some(function (x) { return x.dept === state.activeDept; }))
+      ? state.activeDept
+      : (deptsForYr[0] ? deptsForYr[0].dept : '');
+    dpSel.innerHTML = deptsForYr.map(function (d) {
+      return '<option value="' + esc(d.dept) + '">' + esc(d.dept) + (d.status === '封存' ? '(唯讀)' : '') + '</option>';
+    }).join('');
+    dpSel.value = curDp;
+
+    const titleEl = document.getElementById('appSystemTitle');
+    if (titleEl && curYr && curDp) {
+      const rocNum = parseInt(curYr, 10);
+      const adYr = !isNaN(rocNum) ? (rocNum + 1911) : curYr;
+      titleEl.textContent = adYr + ' 南市圖' + curDp + '經費控管系統';
+    }
+    updateContextBanner();
+  }
+
+  function updateContextBanner() {
+    const banner = document.getElementById('contextAlertBanner');
+    const txt = document.getElementById('contextAlertText');
+    if (!banner || !txt) return;
+    const ctx = state.activeContext;
+    if (!ctx) { banner.classList.add('hidden'); return; }
+
+    const dbs = state.databases || [];
+    const activeYears = dbs.filter(function (x) { return x.status !== '封存'; }).map(function (x) { return parseInt(x.year, 10) || 0; });
+    const latestYear = activeYears.length > 0 ? String(Math.max.apply(null, activeYears)) : ctx.year;
+    const userDept = (state.user && state.user.defaultDept) || '推廣組';
+    const notices = [];
+    if (ctx.isArchived) notices.push('🔒 此年度已封存為唯讀');
+    else if (ctx.year !== latestYear) notices.push('📅 正在檢視非最新年度（' + ctx.year + ' 年度）');
+    if (ctx.dept !== userDept) notices.push('🏢 正在檢視其他組別：' + ctx.dept + '（仍可互寫，將記錄建立者／修改者）');
+
+    if (notices.length === 0) {
+      banner.classList.add('hidden');
+      return;
+    }
+    txt.textContent = notices.join('　｜　');
+    banner.className = ctx.isArchived
+      ? 'bg-red-50 border-b border-red-300 py-2 px-4 text-xs sm:text-sm text-red-900'
+      : 'bg-sky-50 border-b border-sky-300 py-2 px-4 text-xs sm:text-sm text-sky-950';
+    banner.classList.remove('hidden');
+  }
+
+  function openNewYearModal() {
+    const dbs = state.databases || [];
+    const years = [];
+    const allDepts = ['推廣組', '行政組', '讀服組', '館發組', '公園總館', '鹽埕'];
+    dbs.forEach(function (d) {
+      if (d.year && years.indexOf(d.year) === -1) years.push(d.year);
+      if (d.dept && allDepts.indexOf(d.dept) === -1) allDepts.push(d.dept);
+    });
+    years.sort(function (a, b) { return (parseInt(b, 10) || 0) - (parseInt(a, 10) || 0); });
+    const maxY = parseInt(years[0] || '116', 10) || 116;
+    const nextY = String(maxY + 1);
+
+    document.getElementById('ny_targetYear').value = nextY;
+    document.getElementById('ny_budgetCode').value = nextY + '-1-0253261100';
+    document.getElementById('ny_sourceYear').innerHTML = years.map(function (y) {
+      return '<option value="' + esc(y) + '">' + esc(y) + ' 年度</option>';
+    }).join('');
+    document.getElementById('ny_deptCheckboxes').innerHTML = allDepts.map(function (dp) {
+      return '<label class="inline-flex items-center gap-2 p-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-violet-50 cursor-pointer">' +
+        '<input type="checkbox" class="ny-dept-chk w-4 h-4 rounded border-slate-300 text-violet-600" value="' + esc(dp) + '" checked />' +
+        '<span class="font-medium text-slate-800">' + esc(dp) + '</span>' +
+      '</label>';
+    }).join('');
+    document.getElementById('ny_resultBox').classList.add('hidden');
+    openModal('newYearModal');
   }
 
   function setGlobalLoading(show, text) {
@@ -612,6 +718,13 @@
     }
     state.budgetOverview = data.budgetOverview || null;
     if (data.spreadsheetId) state.spreadsheetId = data.spreadsheetId;
+    if (Array.isArray(data.databases)) state.databases = data.databases;
+    if (data.context) {
+      state.activeContext = data.context;
+      state.activeYear = data.context.year;
+      state.activeDept = data.context.dept;
+    }
+    renderContextSelectors();
 
     if (isTrialUser() && state.budgetOverview && !state.trialBaseline) {
       captureTrialBaseline();
@@ -2701,7 +2814,10 @@
             '</td>' +
             '<td class="py-3 px-3 align-top text-xs sm:text-sm text-slate-700">' + esc(payeeNames) + multiBadge + '</td>' +
             '<td class="py-3 px-3 align-top text-right font-mono font-bold text-slate-900 whitespace-nowrap">$' + fmtMoney(v.totalAmount) + '</td>' +
-            '<td class="py-3 px-3 align-top text-xs text-slate-600 whitespace-nowrap">' + esc(v.creator || '-') + '</td>' +
+            '<td class="py-3 px-3 align-top text-xs text-slate-600 whitespace-nowrap">' +
+              '<div>' + esc(v.creator || '-') + '</div>' +
+              (v.lastModified ? '<div class="text-[10px] text-slate-400 mt-0.5" title="最後修改紀錄">修：' + esc(v.lastModified) + '</div>' : '') +
+            '</td>' +
             '<td class="py-3 px-3 align-top text-center whitespace-nowrap">' +
               '<div class="inline-flex flex-wrap justify-center gap-1">' +
                 '<button type="button" class="rec-view-btn px-2 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold" data-key="' + esc(v.groupKey) + '">👁️ 檢視</button>' +
@@ -3046,6 +3162,7 @@
         '<div class="sm:col-span-2"><span class="text-slate-500">用途別：</span><span>' + esc(voucher.category || '-') + '</span></div>' +
         '<div class="sm:col-span-2"><span class="text-slate-500">摘要(H欄)：</span><strong class="text-slate-800">' + esc(voucher.summary || '-') + '</strong></div>' +
         '<div class="sm:col-span-2"><span class="text-slate-500">動支單完整用途說明(N5)：</span><strong class="text-blue-800">' + esc(voucher.fullPurpose || '-') + '</strong></div>' +
+        (voucher.lastModified ? '<div class="sm:col-span-2"><span class="text-slate-500">最後修改／核准紀錄 (AJ欄)：</span><span class="text-slate-700">' + esc(voucher.lastModified) + '</span></div>' : '') +
         '<div class="sm:col-span-2 pt-2 border-t border-blue-200 flex justify-between items-center">' +
           '<span class="font-semibold text-slate-700">簽證號總額（共 ' + voucher.payees.length + ' 位受款人）</span>' +
           '<span class="text-xl font-mono font-bold text-blue-800">NT$ ' + fmtMoney(voucher.totalAmount) + '</span>' +
@@ -3336,7 +3453,7 @@
             '</table>' +
           '</div>' +
 
-          '<div style="font-size:9.5pt;line-height:1.25;margin:0.8mm 0">預算科目代碼:115-1-0253261100</div>' +
+          '<div style="font-size:9.5pt;line-height:1.25;margin:0.8mm 0">預算科目代碼:' + esc((state.activeContext && state.activeContext.budgetSubjectCode) || ((state.activeYear || '115') + '-1-0253261100')) + '</div>' +
 
           '<!-- 區塊 2：經(承)辦單位 / 保管(驗收證明) / 主(會)計單位 / 機關長官（四邊粗框） -->' +
           '<div class="vp-box-outer">' +
@@ -3848,14 +3965,92 @@
       }
     });
 
-    // 重新同步與登出
+    // 重新同步、年度／組別切換、開啟新年度與登出
     document.getElementById('refreshAllBtn').onclick = function () { refreshAllData(false); };
     document.getElementById('logoutBtn').onclick = handleLogout;
 
+    const ctxYrSel = document.getElementById('ctxYearSelect');
+    const ctxDpSel = document.getElementById('ctxDeptSelect');
+    if (ctxYrSel) {
+      ctxYrSel.addEventListener('change', function () {
+        const nextYr = ctxYrSel.value;
+        const userDept = (state.user && state.user.defaultDept) || '推廣組';
+        const avail = (state.databases || []).filter(function (d) { return d.year === nextYr; });
+        const bestDept = avail.find(function (d) { return d.dept === state.activeDept; })
+          || avail.find(function (d) { return d.dept === userDept; })
+          || avail[0];
+        state.activeYear = nextYr;
+        state.activeDept = bestDept ? bestDept.dept : '';
+        resetFormToCreate();
+        refreshAllData(false);
+      });
+    }
+    if (ctxDpSel) {
+      ctxDpSel.addEventListener('change', function () {
+        state.activeDept = ctxDpSel.value;
+        resetFormToCreate();
+        refreshAllData(false);
+      });
+    }
+    const backHomeBtn = document.getElementById('contextBackToHomeBtn');
+    if (backHomeBtn) {
+      backHomeBtn.onclick = function () {
+        state.activeYear = '';
+        state.activeDept = '';
+        resetFormToCreate();
+        refreshAllData(false);
+      };
+    }
+    const openNyBtn = document.getElementById('openNewYearModalBtn');
+    if (openNyBtn) openNyBtn.onclick = openNewYearModal;
+    const nyTargetEl = document.getElementById('ny_targetYear');
+    if (nyTargetEl) {
+      nyTargetEl.addEventListener('input', function () {
+        const v = nyTargetEl.value.trim();
+        if (/^\d{3}$/.test(v)) {
+          document.getElementById('ny_budgetCode').value = v + '-1-0253261100';
+        }
+      });
+    }
+    const nyForm = document.getElementById('newYearForm');
+    if (nyForm) {
+      nyForm.onsubmit = async function (ev) {
+        ev.preventDefault();
+        const targetYear = document.getElementById('ny_targetYear').value.trim();
+        const sourceYear = document.getElementById('ny_sourceYear').value.trim();
+        const budgetSubjectCode = document.getElementById('ny_budgetCode').value.trim();
+        const depts = Array.from(document.querySelectorAll('.ny-dept-chk:checked')).map(function (c) { return c.value; });
+        if (!/^\d{3}$/.test(targetYear)) { showToast('請輸入 3 碼民國新年度（如 117）。', 'error'); return; }
+        if (depts.length === 0) { showToast('請至少勾選 1 個組別。', 'error'); return; }
+
+        const btn = document.getElementById('submitNewYearBtn');
+        btn.disabled = true;
+        setActionOverlay(true, '📅 正在建立 ' + targetYear + ' 年度試算表...', '系統正在為各組建立乾淨的 7 分頁試算表並註冊 ID，請稍候...');
+        try {
+          const res = await callGasApi('createNewYearWorkbooks', { targetYear, sourceYear, depts, budgetSubjectCode });
+          if (!res || !res.success) {
+            showToast((res && res.error) || '建立新年度失敗', 'error');
+            return;
+          }
+          if (Array.isArray(res.databases)) state.databases = res.databases;
+          renderContextSelectors();
+          const box = document.getElementById('ny_resultBox');
+          box.innerHTML = '<div class="font-bold">✅ ' + esc(res.message) + '</div>' +
+            (res.created || []).map(function (c) {
+              return '<div>・' + esc(c.dept) + '（' + c.subjectCount + ' 項）：<a href="' + esc(c.url) + '" target="_blank" class="underline text-blue-700">開啟試算表 ↗</a></div>';
+            }).join('');
+          box.classList.remove('hidden');
+          showToast(res.message, 'success');
+        } catch (err) {
+          showToast('建立失敗：' + err.message, 'error');
+        } finally {
+          btn.disabled = false;
+          setActionOverlay(false);
+        }
+      };
+    }
+
     // 表單控制按鈕
-    document.getElementById('restoreSelfCreatorBtn').onclick = function () {
-      if (state.user) document.getElementById('f_creator').value = state.user.username;
-    };
     document.getElementById('resetVoucherFormBtn').onclick = function () {
       if (confirm('確定要清空目前表單內容重新填寫嗎？')) resetFormToCreate();
     };
@@ -3918,37 +4113,7 @@
     document.getElementById('addPayeeCardBottomBtn').onclick = function () { addPayeeCard(null); };
     document.getElementById('voucherForm').onsubmit = handleFormSubmit;
 
-    // --- 建立者下拉 (f_creator) ---
-    const creatorInput = document.getElementById('f_creator');
-    const creatorDd = document.getElementById('creatorDropdown');
-    const showCreatorDd = function (kwRaw) {
-      const kw = normText(kwRaw);
-      const list = state.staffList.filter(function (s) {
-        return !kw || normText(s.name + ' ' + s.unit).indexOf(kw) !== -1;
-      });
-      creatorDd.innerHTML = list.map(function (s) {
-        const isMe = state.user && s.name === state.user.username;
-        return '<div class="combo-item flex justify-between" data-val="' + esc(s.name) + '">' +
-          '<span><strong>' + esc(s.name) + '</strong>' + (isMe ? ' <span class="text-xs text-blue-600">(本人)</span>' : '') + '</span>' +
-          '<span class="text-xs text-slate-400">' + esc(s.unit || '') + '</span>' +
-        '</div>';
-      }).join('') || '<div class="p-2.5 text-xs text-slate-400">可直接手動輸入建立者姓名</div>';
-      creatorDd.classList.remove('hidden');
-      creatorDd.querySelectorAll('.combo-item').forEach(function (el) {
-        el.onmousedown = function (e) {
-          e.preventDefault();
-          creatorInput.value = el.getAttribute('data-val');
-          creatorDd.classList.add('hidden');
-        };
-      });
-    };
-    creatorInput.addEventListener('focus', function () { showCreatorDd(''); });
-    creatorInput.addEventListener('input', function () { showCreatorDd(creatorInput.value); });
-    creatorInput.addEventListener('blur', function () { setTimeout(function () { creatorDd.classList.add('hidden'); }, 150); });
-    document.getElementById('toggleCreatorListBtn').onclick = function () {
-      if (creatorDd.classList.contains('hidden')) { showCreatorDd(''); creatorInput.focus(); }
-      else creatorDd.classList.add('hidden');
-    };
+    // 建立者 (f_creator) 已鎖定唯讀，不需下拉選單
 
     // --- 經費來源下拉 (f_source) ---
     const srcInput = document.getElementById('f_source');
