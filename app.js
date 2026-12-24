@@ -1578,7 +1578,9 @@
         balLine =
           '<div class="flex flex-wrap justify-between gap-2 pt-1 border-t border-slate-200/70">' +
             '<span>全組科目目前餘額：<strong class="' + (sb.balance < 0 ? 'text-amber-700' : 'text-emerald-700') + '">$' + fmtMoney(sb.balance) + '</strong>' +
-              (check.subjectPoolOver ? ' <span class="text-amber-800 font-semibold">（仍可送出，後續由審核者加減簽）</span>' : '') +
+              (check.subjectPoolOver
+                ? (' <span class="text-amber-800 font-semibold">' + (check.isBlocked ? '（超出全組科目餘額，後續由審核者加減簽）' : '（仍可送出，後續由審核者加減簽）') + '</span>')
+                : '') +
             '</span>' +
             '<span>預控款項：<strong>$' + fmtMoney(sb.reserved) + '</strong>｜尚可分配：<strong class="' + (sb.allocatable < 0 ? 'text-amber-700' : 'text-blue-700') + '">$' + fmtMoney(sb.allocatable) + '</strong></span>' +
           '</div>';
@@ -1631,9 +1633,9 @@
         actionBtnHtml
       );
     }
-    if (check.subjectPoolOver && vt && sb) {
+    if (!check.isBlocked && check.subjectPoolOver && vt && sb) {
       warnParts.push(
-        '<div class="' + (check.isBlocked ? 'mt-2 pt-2 border-t border-red-200 text-amber-900' : '') + '">' +
+        '<div>' +
           '💡 提醒：本單總額 ($' + fmtMoney(totalAmt) + ') 超出全組簽證號科目「' + esc(vt.short3 + ' ' + sb.subjectName) + '」目前餘額 ($' + fmtMoney(sb.balance) + ')，<strong>仍可順利送出</strong>，後續由審核者辦理加減簽即可。' +
         '</div>'
       );
