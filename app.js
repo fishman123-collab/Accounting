@@ -1649,9 +1649,8 @@
 
     const submitBtn = document.getElementById('submitVoucherBtn');
     if (submitBtn && !state.isBusy) {
-      submitBtn.disabled = check.isBlocked;
-      submitBtn.classList.toggle('opacity-50', check.isBlocked);
-      submitBtn.classList.toggle('cursor-not-allowed', check.isBlocked);
+      submitBtn.disabled = false;
+      submitBtn.classList.remove('opacity-50', 'cursor-not-allowed');
     }
   }
 
@@ -2355,12 +2354,23 @@
     // 檢核計畫總經費／計畫該科目匡列餘額（全組科目餘額不足則不阻擋）
     const totalPayeesAmt = payeesPayload.reduce(function (acc, p) { return acc + (Number(p.amount) || 0); }, 0);
     const budgetCheck = evaluateFormBudgetCheck(source, baseCode, totalPayeesAmt);
+    const highlightOverBudgetBox = function () {
+      const warnBox = document.getElementById('overBudgetWarningBox');
+      if (!warnBox) return;
+      warnBox.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      warnBox.classList.add('ring-2', 'ring-red-500');
+      setTimeout(function () {
+        warnBox.classList.remove('ring-2', 'ring-red-500');
+      }, 2200);
+    };
     if (budgetCheck.projectTotalBlocked) {
       showToast('本單總額 ($' + fmtMoney(totalPayeesAmt) + ') 超過計畫「' + budgetCheck.project.name + '」總經費目前可用餘額 ($' + fmtMoney(budgetCheck.availProjTotal) + ')，無法送出！', 'error');
+      highlightOverBudgetBox();
       return;
     }
     if (budgetCheck.projectSubjBlocked) {
       showToast('本單總額 ($' + fmtMoney(totalPayeesAmt) + ') 超出計畫「' + budgetCheck.project.name + '」在科目 ' + budgetCheck.code3 + ' 之匡列餘額 ($' + fmtMoney(budgetCheck.availProjSubj) + ')，請先使用「計畫內勻用」補齊差額後再送出！', 'error');
+      highlightOverBudgetBox();
       return;
     }
 
