@@ -1450,7 +1450,7 @@
 
       '<div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">' +
         '<!-- 是否有建檔? (K欄) -->' +
-        '<div class="md:col-span-4 relative py-profile-wrap">' +
+        '<div class="md:col-span-5 relative py-profile-wrap">' +
           '<label class="form-label">是否有建檔? (K欄) <span class="text-red-500">*</span></label>' +
           '<div class="relative">' +
             '<input type="text" class="form-input py-has-profile pr-8" value="' + esc(initHasProfile) + '" placeholder="輸入「否」、「郵局」或搜尋受款人代碼廠商..." autocomplete="off" />' +
@@ -1464,7 +1464,7 @@
         '</div>' +
 
         '<!-- 受款人名稱 / OOO代墊 (J欄) -->' +
-        '<div class="md:col-span-3">' +
+        '<div class="md:col-span-4">' +
           '<label class="form-label">受款人名稱 / OOO代墊 (J欄) <span class="text-red-500">*</span></label>' +
           '<input type="text" class="form-input py-name" value="' + esc(initPayeeName) + '" placeholder="姓名、公司全銜或 OOO代墊" />' +
         '</div>' +
@@ -1474,33 +1474,31 @@
           '<label class="form-label">金額 (I欄，新臺幣) <span class="text-red-500">*</span></label>' +
           '<input type="number" min="1" step="1" class="form-input py-amount font-mono font-bold text-blue-800" value="' + esc(initAmount) + '" placeholder="請輸入正整數金額" />' +
         '</div>' +
-
-        '<!-- 附記事項 (AH欄) -->' +
-        '<div class="md:col-span-2">' +
-          '<label class="form-label">附記事項 (AH欄)</label>' +
-          '<select class="form-select py-notetype">' +
-            '<option value="統一發票"' + (initNoteType === '統一發票' ? ' selected' : '') + '>統一發票</option>' +
-            '<option value="普通收據"' + (initNoteType === '普通收據' ? ' selected' : '') + '>普通收據</option>' +
-            '<option value="其他"' + (initNoteType === '其他' ? ' selected' : '') + '>其他</option>' +
-          '</select>' +
-        '</div>' +
       '</div>' +
 
-      '<!-- 附記事項詳細欄位區（連動統一發票／普通收據／其他） -->' +
+      '<!-- 附記事項與詳細欄位區（緊鄰並排，連動統一發票／普通收據／其他） -->' +
       '<div class="py-note-detail-box p-3 rounded-lg bg-indigo-50/60 border border-indigo-200/80">' +
-        '<div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">' +
-          '<div class="md:col-span-5 py-note-date-wrap">' +
+        '<div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">' +
+          '<div class="md:col-span-3">' +
+            '<label class="form-label text-indigo-900">附記事項 (AH欄)</label>' +
+            '<select class="form-select py-notetype">' +
+              '<option value="統一發票"' + (initNoteType === '統一發票' ? ' selected' : '') + '>統一發票</option>' +
+              '<option value="普通收據"' + (initNoteType === '普通收據' ? ' selected' : '') + '>普通收據</option>' +
+              '<option value="其他"' + (initNoteType === '其他' ? ' selected' : '') + '>其他</option>' +
+            '</select>' +
+          '</div>' +
+          '<div class="md:col-span-4 py-note-date-wrap">' +
             '<label class="form-label text-indigo-900">開立日期（民國7碼，如 1151224）</label>' +
             '<div class="flex items-center gap-1.5">' +
               '<input type="text" class="form-input py-notedate font-mono" value="' + esc(initNoteDate) + '" placeholder="例如：1151224" maxlength="10" />' +
               '<input type="date" class="py-notedate-picker border border-slate-300 rounded-lg px-2 py-2 text-xs bg-white text-slate-700 cursor-pointer" value="' + esc(initNoteDateIso) + '" title="從日曆選取日期（自動轉民國7碼）" />' +
             '</div>' +
           '</div>' +
-          '<div class="md:col-span-7 py-note-inv-wrap">' +
+          '<div class="md:col-span-5 py-note-inv-wrap">' +
             '<label class="form-label text-indigo-900">發票號碼</label>' +
             '<input type="text" class="form-input py-invoiceno font-mono uppercase" value="' + esc(initInvoiceNo) + '" placeholder="例如：AB12345678（自動大寫去空白）" />' +
           '</div>' +
-          '<div class="md:col-span-12 py-note-other-wrap space-y-1.5">' +
+          '<div class="md:col-span-9 py-note-other-wrap space-y-1.5">' +
             '<label class="form-label text-indigo-900">其它說明（可點選預設項目或自行填寫）</label>' +
             '<input type="text" class="form-input py-noteother" value="' + esc(initNoteOther) + '" placeholder="請點選下方預設項目，或自行輸入說明..." />' +
             '<div class="flex flex-wrap gap-1.5">' + noteOtherChips + '</div>' +
