@@ -127,6 +127,12 @@
     records: [],
     vouchers: [],
     nextSerialMap: {},
+    addSubRecords: [],
+    nextAddSub2Map: {},
+    recoverUsedByCode3: {},
+    internalTransfers: [],
+    addSubMode: 'SINGLE',
+    currentTransferProject: null,
     budgetOverview: null,
     spreadsheetId: '13MdWvpfXDd37HEJHHaVF4CuufxObimVmmk7o-BedYLI',
     banksIndex: [], // [{ canonical, code, name, searchNorm, searchCompact }]
@@ -519,6 +525,10 @@
     if (manualWrap) {
       manualWrap.classList.toggle('hidden', !(isReviewer() || trialMode));
     }
+    const navAddSub = document.getElementById('navTabAddSub');
+    if (navAddSub) {
+      navAddSub.classList.toggle('hidden', !(isReviewer() || trialMode));
+    }
   }
 
   function setGlobalLoading(show, text) {
@@ -575,7 +585,10 @@
     }
     if (Array.isArray(data.staffList)) state.staffList = data.staffList;
     if (Array.isArray(data.expenseSources)) state.expenseSources = data.expenseSources;
-    if (Array.isArray(data.expenseMethods)) state.expenseMethods = data.expenseMethods;
+    if (Array.isArray(data.expenseMethods)) {
+      state.expenseMethods = data.expenseMethods.slice();
+      if (state.expenseMethods.indexOf('請購中') === -1) state.expenseMethods.push('請購中');
+    }
     if (Array.isArray(data.voucherTypes)) {
       state.voucherTypes = data.voucherTypes;
       state.voucherTypeMap = {};
@@ -589,6 +602,10 @@
     state.records = data.records || [];
     state.vouchers = data.vouchers || [];
     state.nextSerialMap = data.nextSerialMap || {};
+    state.addSubRecords = data.addSubRecords || [];
+    state.nextAddSub2Map = data.nextAddSub2Map || {};
+    state.recoverUsedByCode3 = data.recoverUsedByCode3 || {};
+    state.internalTransfers = data.internalTransfers || [];
     state.budgetOverview = data.budgetOverview || null;
     if (data.spreadsheetId) state.spreadsheetId = data.spreadsheetId;
 
@@ -608,12 +625,15 @@
     document.getElementById('recordsCountBadge').textContent = state.vouchers.length;
     const pendingCount = state.vouchers.filter(function (v) { return !v.isApproved; }).length;
     document.getElementById('pendingCountBadge').textContent = pendingCount;
+    const itBadge = document.getElementById('internalTransferCountBadge');
+    if (itBadge) itBadge.textContent = state.internalTransfers.length;
 
     populateFormStaticOptions();
     populateFilterDropdowns();
     renderDashboard();
     renderRecordsTable();
     renderApprovalTable();
+    renderAddSubTab();
     updateFormHintsAndTotals();
   }
 
@@ -624,18 +644,26 @@
   function aggregateVouchersStats_(vouchers) {
     const byProj = {};
     const byProjCode = {};
-    const approvedByCode = {};
+    const deductedByCode = {}; // 已扣目前餘額 (E欄)：已審核 OR 請購中
     let pendingCount = 0;
     let pendingAmount = 0;
+    let procuringCount = 0;
+    let procuringAmount = 0;
 
     (vouchers || []).forEach(function (v) {
       const amt = Number(v.totalAmount) || 0;
       const rowCnt = (v.payees && v.payees.length) ? v.payees.length : 1;
+      const isProc = !v.isApproved && v.method === '請購中';
       if (!v.isApproved) {
         pendingCount++;
         pendingAmount += amt;
-      } else if (v.code3) {
-        approvedByCode[v.code3] = (approvedByCode[v.code3] || 0) + amt;
+        if (isProc) {
+          procuringCount++;
+          procuringAmount += amt;
+        }
+      }
+      if ((v.isApproved || isProc) && v.code3) {
+        deductedByCode[v.code3] = (deductedByCode[v.code3] || 0) + amt;
       }
       if (v.source) {
         if (!byProj[v.source]) byProj[v.source] = { total: 0, approved: 0, pending: 0, count: 0 };
@@ -653,17 +681,34 @@
     return {
       byProj: byProj,
       byProjCode: byProjCode,
-      approvedByCode: approvedByCode,
+      deductedByCode: deductedByCode,
       pendingCount: pendingCount,
-      pendingAmount: pendingAmount
+      pendingAmount: pendingAmount,
+      procuringCount: procuringCount,
+      procuringAmount: procuringAmount
     };
+  }
+
+  function aggregateAddSubStats_(records) {
+    const byCode = {};
+    (records || []).forEach(function (r) {
+      const c3 = r.code3 || '';
+      if (!c3) return;
+      if (!byCode[c3]) byCode[c3] = { added: 0, reduced: 0, recovered: 0 };
+      const amt = Number(r.amount) || 0;
+      if (r.method === '加簽') byCode[c3].added += amt;
+      else if (r.method === '減簽') byCode[c3].reduced += amt;
+      else if (r.method === '收回' || r.method === '支出收回') byCode[c3].recovered += amt;
+    });
+    return byCode;
   }
 
   function captureTrialBaseline() {
     if (!state.budgetOverview) return;
     state.trialBaseline = {
       budgetOverview: JSON.parse(JSON.stringify(state.budgetOverview)),
-      stats: aggregateVouchersStats_(state.vouchers)
+      stats: aggregateVouchersStats_(state.vouchers),
+      addSubStats: aggregateAddSubStats_(state.addSubRecords)
     };
   }
 
@@ -676,13 +721,49 @@
         if (tail3 >= 1) used[tail3] = true;
       }
     });
+    const recUsed = state.recoverUsedByCode3[baseCode15.slice(-3)] || {};
     let n = 1;
-    while (used[n]) n++;
+    while (used[n] || recUsed[n]) n++;
     return baseCode15 + ('000' + n).slice(-3);
   }
 
   function trialRecomputeClientState() {
-    // 1. 重算每個 15 碼科目的下一個自動補缺流水號
+    // 0. 重算 recoverUsedByCode3 與 nextAddSub2Map
+    const recMap = {};
+    const used2Map = {};
+    (state.addSubRecords || []).forEach(function (r) {
+      const code = String(r.code || '').trim();
+      if (r.method === '收回' || r.method === '支出收回') {
+        const m6 = code.match(/^(\d{3})(\d{3})$/);
+        const m18 = code.match(/^\d+-\d+-0*(\d{3})(\d{3})$/);
+        const c3 = m6 ? m6[1] : (m18 ? m18[1] : '');
+        const t3 = m6 ? parseInt(m6[2], 10) : (m18 ? parseInt(m18[2], 10) : 0);
+        if (c3 && t3 >= 1) {
+          if (!recMap[c3]) recMap[c3] = {};
+          recMap[c3][t3] = code;
+        }
+      } else if (/^\d{5}$/.test(code)) {
+        const c3 = code.slice(0, 3);
+        const t2 = parseInt(code.slice(3, 5), 10);
+        if (t2 >= 1) {
+          if (!used2Map[c3]) used2Map[c3] = {};
+          used2Map[c3][t2] = true;
+        }
+      }
+    });
+    state.recoverUsedByCode3 = recMap;
+    const next2 = {};
+    Object.keys(state.voucherTypeMap || {}).forEach(function (k) {
+      if (/^\d{3}$/.test(k)) {
+        const u = used2Map[k] || {};
+        let n = 1;
+        while (u[n]) n++;
+        next2[k] = n < 100 ? ('00' + n).slice(-2) : String(n);
+      }
+    });
+    state.nextAddSub2Map = next2;
+
+    // 1. 重算每個 15 碼科目的下一個自動補缺流水號（含支出收回佔號保護）
     const newNextMap = {};
     Object.keys(state.voucherTypeMap || {}).forEach(function (k) {
       if (k.length === 15) {
@@ -691,16 +772,20 @@
     });
     state.nextSerialMap = newNextMap;
 
-    // 2. 依初始基準與目前模擬簽付單重算經費總覽
+    // 2. 依初始基準與目前模擬簽付單／加減簽重算經費總覽
     if (state.trialBaseline && state.trialBaseline.budgetOverview) {
       const baseBo = state.trialBaseline.budgetOverview;
       const baseSt = state.trialBaseline.stats;
+      const baseAs = state.trialBaseline.addSubStats || {};
       const curSt = aggregateVouchersStats_(state.vouchers);
+      const curAs = aggregateAddSubStats_(state.addSubRecords);
       const bo = JSON.parse(JSON.stringify(baseBo));
 
       bo.pendingSummary = {
         voucherCount: curSt.pendingCount,
-        totalAmount: curSt.pendingAmount
+        totalAmount: curSt.pendingAmount,
+        procuringCount: curSt.procuringCount,
+        procuringAmount: curSt.procuringAmount
       };
 
       const newProjMap = {};
@@ -722,37 +807,59 @@
       });
       bo.projectMap = newProjMap;
 
-      let totalInternalApprovedDelta = 0;
+      let totalIntSpentDelta = 0, totalIntAddDelta = 0, totalIntRedDelta = 0, totalIntRecDelta = 0;
       const newSubMap = {};
       const applySubDelta = function (sub, isInternal) {
-        const delta = (curSt.approvedByCode[sub.code3] || 0) - (baseSt.approvedByCode[sub.code3] || 0);
-        if (delta !== 0) {
-          sub.totalSpent += delta;
-          sub.balance -= delta;
-          sub.allocatable -= delta;
-          if (isInternal) totalInternalApprovedDelta += delta;
+        const spendDelta = (curSt.deductedByCode[sub.code3] || 0) - (baseSt.deductedByCode[sub.code3] || 0);
+        const bA = baseAs[sub.code3] || { added: 0, reduced: 0, recovered: 0 };
+        const cA = curAs[sub.code3] || { added: 0, reduced: 0, recovered: 0 };
+        const addDelta = cA.added - bA.added;
+        const redDelta = cA.reduced - bA.reduced;
+        const recDelta = cA.recovered - bA.recovered;
+        const balDelta = -spendDelta + addDelta - redDelta + recDelta;
+        if (spendDelta !== 0 || addDelta !== 0 || redDelta !== 0 || recDelta !== 0) {
+          sub.totalSpent += spendDelta;
+          sub.added += addDelta;
+          sub.reduced += redDelta;
+          sub.recovered += recDelta;
+          sub.netAdjusted = sub.added - sub.reduced;
+          sub.balance += balDelta;
+          sub.allocatable += balDelta;
+          if (isInternal) {
+            totalIntSpentDelta += spendDelta;
+            totalIntAddDelta += addDelta;
+            totalIntRedDelta += redDelta;
+            totalIntRecDelta += recDelta;
+          }
         }
         if (sub.voucherBaseCode) newSubMap[sub.voucherBaseCode] = sub;
         if (sub.code3) newSubMap[sub.code3] = sub;
       };
       (bo.internalSubjects || []).forEach(function (s) { applySubDelta(s, true); });
-      if (bo.internalTotals && totalInternalApprovedDelta !== 0) {
-        bo.internalTotals.totalSpent += totalInternalApprovedDelta;
-        bo.internalTotals.balance -= totalInternalApprovedDelta;
-        bo.internalTotals.allocatable -= totalInternalApprovedDelta;
+      if (bo.internalTotals) {
+        const intBalDelta = -totalIntSpentDelta + totalIntAddDelta - totalIntRedDelta + totalIntRecDelta;
+        bo.internalTotals.totalSpent += totalIntSpentDelta;
+        bo.internalTotals.added += totalIntAddDelta;
+        bo.internalTotals.reduced += totalIntRedDelta;
+        bo.internalTotals.recovered += totalIntRecDelta;
+        bo.internalTotals.netAdjusted = bo.internalTotals.added - bo.internalTotals.reduced;
+        bo.internalTotals.balance += intBalDelta;
+        bo.internalTotals.allocatable += intBalDelta;
       }
       let newSubBalTotal = 0;
       (bo.subsidyGroups || []).forEach(function (g) {
-        let gDelta = 0;
+        let gBalDelta = 0, gSpendDelta = 0;
         (g.items || []).forEach(function (s) {
-          const d = (curSt.approvedByCode[s.code3] || 0) - (baseSt.approvedByCode[s.code3] || 0);
-          gDelta += d;
+          const prevBal = s.balance;
+          const prevSp = s.totalSpent;
           applySubDelta(s, false);
+          gBalDelta += (s.balance - prevBal);
+          gSpendDelta += (s.totalSpent - prevSp);
         });
-        if (g.totals && gDelta !== 0) {
-          g.totals.totalSpent += gDelta;
-          g.totals.balance -= gDelta;
-          g.totals.allocatable -= gDelta;
+        if (g.totals && (gBalDelta !== 0 || gSpendDelta !== 0)) {
+          g.totals.totalSpent += gSpendDelta;
+          g.totals.balance += gBalDelta;
+          g.totals.allocatable += gBalDelta;
         }
         if (g.totals) newSubBalTotal += g.totals.balance;
       });
@@ -767,10 +874,13 @@
     document.getElementById('recordsCountBadge').textContent = state.vouchers.length;
     const pendingCount = state.vouchers.filter(function (v) { return !v.isApproved; }).length;
     document.getElementById('pendingCountBadge').textContent = pendingCount;
+    const itBadge = document.getElementById('internalTransferCountBadge');
+    if (itBadge) itBadge.textContent = state.internalTransfers.length;
     populateFilterDropdowns();
     renderDashboard();
     renderRecordsTable();
     renderApprovalTable();
+    renderAddSubTab();
     updateFormHintsAndTotals();
   }
 
@@ -1028,6 +1138,9 @@
               '<div><div class="text-[11px] text-slate-400">已使用' + (p.pendingUsed > 0 ? ' (含待審 $' + fmtMoney(p.pendingUsed) + ')' : '') + '</div><div class="font-mono font-semibold text-sm text-slate-800">$' + fmtMoney(p.usedTotal) + '</div></div>' +
               '<div><div class="text-[11px] text-slate-400">目前剩餘</div><div class="font-mono font-bold text-base ' + remClass + '">$' + fmtMoney(p.remaining) + '</div></div>' +
               '<div class="flex items-center gap-2">' +
+                (p.status !== '結案'
+                  ? '<button type="button" class="open-internal-transfer-btn px-2.5 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 text-xs font-semibold" data-proj="' + esc(p.name) + '">🔄 計畫內勻用</button>'
+                  : '') +
                 '<button type="button" class="quick-new-from-proj px-2.5 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-semibold" data-proj="' + esc(p.name) + '" data-code="">＋新增簽付</button>' +
                 '<span class="text-slate-400 text-sm font-bold px-1">' + (isExpanded ? '▲' : '▼') + '</span>' +
               '</div>' +
@@ -1158,10 +1271,18 @@
   // --- 分頁 2：➕ 新增／修改簽付資料（防呆表單與多受款人） ---
   // =========================================================================
 
+  function updateMethodProcuringHint() {
+    const mSel = document.getElementById('f_method');
+    const hint = document.getElementById('methodProcuringHint');
+    if (mSel && hint) {
+      hint.classList.toggle('hidden', mSel.value !== '請購中');
+    }
+  }
+
   function populateFormStaticOptions() {
     const mSel = document.getElementById('f_method');
     const prevVal = mSel.value;
-    const methods = state.expenseMethods.length > 0 ? state.expenseMethods : ['簽', '請購', '2000元以下', '差旅'];
+    const methods = state.expenseMethods.length > 0 ? state.expenseMethods : ['簽', '請購', '2000元以下', '差旅', '請購中'];
     mSel.innerHTML = methods.map(function (m) {
       return '<option value="' + esc(m) + '">' + esc(m) + '</option>';
     }).join('');
@@ -1171,8 +1292,12 @@
 
     const pills = document.getElementById('methodQuickPills');
     pills.innerHTML = methods.map(function (m) {
-      return '<button type="button" class="method-pill px-2.5 py-0.5 text-xs rounded-full border border-slate-300 text-slate-600 hover:border-blue-500 hover:text-blue-700" data-method="' + esc(m) + '">' + esc(m) + '</button>';
+      const cls = m === '請購中'
+        ? 'method-pill px-2.5 py-0.5 text-xs rounded-full border border-violet-300 bg-violet-50 text-violet-800 hover:bg-violet-100 font-semibold'
+        : 'method-pill px-2.5 py-0.5 text-xs rounded-full border border-slate-300 text-slate-600 hover:border-blue-500 hover:text-blue-700';
+      return '<button type="button" class="' + cls + '" data-method="' + esc(m) + '">' + (m === '請購中' ? '🛒 ' : '') + esc(m) + '</button>';
     }).join('');
+    updateMethodProcuringHint();
   }
 
   function resetFormToCreate(prefill) {
@@ -1197,6 +1322,7 @@
     } else if (mSel.options.length > 0) {
       mSel.selectedIndex = 0;
     }
+    updateMethodProcuringHint();
 
     document.getElementById('f_source').value = (prefill && prefill.source) || '';
 
@@ -1258,6 +1384,7 @@
       }
       mSel.value = voucher.method;
     }
+    updateMethodProcuringHint();
 
     document.getElementById('f_source').value = voucher.source || '';
     setSelectedVoucherBase(voucher.baseCode || voucher.code3 || '');
@@ -2185,6 +2312,12 @@
               showToast('指定的簽付號 ' + customVoucherCode + ' 已被使用，請改用其他號碼。', 'error');
               return;
             }
+            const recMap = state.recoverUsedByCode3[baseCode.slice(-3)] || {};
+            const tail3 = parseInt(customVoucherCode.slice(15), 10);
+            if (recMap[tail3]) {
+              showToast('指定的簽付號 ' + customVoucherCode + ' 已被支出收回（' + recMap[tail3] + '）佔用，請改用其他號碼。', 'error');
+              return;
+            }
             targetCode = customVoucherCode;
           } else {
             targetCode = (origCode && origCode.indexOf(baseCode) === 0)
@@ -2215,6 +2348,12 @@
               showToast('指定的簽付號 ' + customVoucherCode + ' 已被使用，請改用其他號碼。', 'error');
               return;
             }
+            const recMapNew = state.recoverUsedByCode3[baseCode.slice(-3)] || {};
+            const tail3New = parseInt(customVoucherCode.slice(15), 10);
+            if (recMapNew[tail3New]) {
+              showToast('指定的簽付號 ' + customVoucherCode + ' 已被支出收回（' + recMapNew[tail3New] + '）佔用，請改用其他號碼。', 'error');
+              return;
+            }
             targetCode = customVoucherCode;
           } else {
             targetCode = trialAllocateNextCode(baseCode, null);
@@ -2237,6 +2376,7 @@
             sendDateDisplay: '',
             sendDateRoc: '',
             isApproved: false,
+            isProcuring: method === '請購中',
             month: '',
             totalAmount: totalAmt,
             purchaseDetails: null,
@@ -2321,6 +2461,7 @@
 
     return state.vouchers.filter(function (v) {
       if (st === 'PENDING' && v.isApproved) return false;
+      if (st === 'PROCURING' && (v.isApproved || v.method !== '請購中')) return false;
       if (st === 'APPROVED' && !v.isApproved) return false;
       if (cr && v.creator !== cr) return false;
       if (sr && v.source !== sr) return false;
@@ -2356,11 +2497,15 @@
       tbody.innerHTML = '<tr><td colspan="7" class="py-10 text-center text-slate-400">找不到符合篩選條件的簽付紀錄</td></tr>';
     } else {
       tbody.innerHTML = pageItems.map(function (v) {
+        const isProc = !v.isApproved && v.method === '請購中';
         const statusHtml = v.isApproved
           ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">🔒 已審核唯讀</span>' +
             '<div class="text-[11px] text-emerald-700 mt-0.5">送出：' + esc(v.sendDateDisplay || v.sendDate) + '</div>'
-          : '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">⏳ 待審核</span>' +
-            '<div class="text-[11px] text-slate-400 mt-0.5">建檔：' + esc(v.createDateDisplay || v.createDate || '-') + '</div>';
+          : (isProc
+            ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800 border border-violet-200">🛒 請購中（已預扣）</span>' +
+              '<div class="text-[11px] text-slate-400 mt-0.5">建檔：' + esc(v.createDateDisplay || v.createDate || '-') + '</div>'
+            : '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">⏳ 待審核</span>' +
+              '<div class="text-[11px] text-slate-400 mt-0.5">建檔：' + esc(v.createDateDisplay || v.createDate || '-') + '</div>');
 
         const multiBadge = v.payees.length > 1
           ? '<span class="ml-1 px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 text-[11px] font-bold">👥 ' + v.payees.length + '人</span>'
@@ -2531,6 +2676,7 @@
 
     tbody.innerHTML = pendingList.map(function (v) {
       const checked = Boolean(state.selectedPendingSet[v.groupKey]);
+      const isProc = !v.isApproved && v.method === '請購中';
       const payeeLines = v.payees.map(function (p) {
         return '<div class="text-xs"><span class="font-medium text-slate-800">' + esc(p.payeeName) + '</span> <span class="font-mono text-slate-500">($' + fmtMoney(p.amount) + ')</span></div>';
       }).join('');
@@ -2546,7 +2692,9 @@
           '</td>' +
           '<td class="py-3 px-3 align-top whitespace-nowrap">' +
             '<div class="font-mono font-bold text-blue-800">' + esc(v.voucherCode) + '</div>' +
-            '<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-xs">' + esc(v.method || '-') + '</span>' +
+            (isProc
+              ? '<span class="px-2 py-0.5 rounded bg-violet-100 text-violet-800 text-xs font-semibold">🛒 請購中（已預扣）</span>'
+              : '<span class="px-2 py-0.5 rounded bg-slate-100 text-slate-600 text-xs">' + esc(v.method || '-') + '</span>') +
           '</td>' +
           '<td class="py-3 px-3 align-top max-w-sm">' +
             (v.source ? '<div class="text-xs font-semibold text-indigo-700">📁 ' + esc(v.source) + '</div>' : '') +
@@ -2558,7 +2706,7 @@
             '<div class="inline-flex flex-wrap justify-center gap-1">' +
               '<button type="button" class="rec-view-btn px-2.5 py-1 rounded bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-semibold" data-key="' + esc(v.groupKey) + '">檢視</button>' +
               (canApprove
-                ? '<button type="button" class="single-approve-btn px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-sm" data-key="' + esc(v.groupKey) + '">✅ 核准押日</button>'
+                ? '<button type="button" class="single-approve-btn px-2.5 py-1 rounded ' + (isProc ? 'bg-violet-600 hover:bg-violet-700' : 'bg-emerald-600 hover:bg-emerald-700') + ' text-white text-xs font-bold shadow-sm" data-key="' + esc(v.groupKey) + '">' + (isProc ? '✅ 核銷轉「請購」押日' : '✅ 核准押日') + '</button>'
                 : '') +
             '</div>' +
           '</td>' +
@@ -2591,9 +2739,13 @@
     if (!groupKeys || groupKeys.length === 0) return false;
 
     const trialMode = isTrialUser();
+    const procCount = state.vouchers.filter(function (v) {
+      return !v.isApproved && v.method === '請購中' && (groupKeys.indexOf(v.groupKey) !== -1 || (v.voucherCode && groupKeys.indexOf(v.voucherCode) !== -1));
+    }).length;
     const confirmMsg =
       (trialMode ? '🧪 [體驗模式] 此操作僅於目前瀏覽器模擬鎖定與月實支試算，絕不會寫入試算表。\n\n' : '') +
-      '確定要核准這 ' + groupKeys.length + ' 張簽付單，並押上送出動支單日期「' + sendDate + '（' + isoToRoc(sendDate) + '）」嗎？\n\n' +
+      '確定要核准這 ' + groupKeys.length + ' 張簽付單，並押上送出動支單日期「' + sendDate + '（' + isoToRoc(sendDate) + '）」嗎？\n' +
+      (procCount > 0 ? ('🛒 其中 ' + procCount + ' 張「請購中」將自動轉為正式「請購」（已預扣額度不重複扣除）。\n') : '') + '\n' +
       '⚠️ 核准後案件將正式鎖定為唯讀（僅可搜尋檢視，不可再修改或刪除），並立即計入經費統計表當月實支。';
     if (!confirm(confirmMsg)) return false;
 
@@ -2605,10 +2757,15 @@
       const sendDisp = dm ? (Number(dm[2]) + '/' + Number(dm[3])) : sendDate;
       const sendMonth = dm ? String(Number(dm[2])) : '';
       const sendRoc = isoToRoc(sendDate);
-      let hit = 0;
+      let hit = 0, conv = 0;
       state.vouchers.forEach(function (v) {
         if (!v.isApproved && (targetSet[v.groupKey] || (v.voucherCode && targetSet[v.voucherCode]))) {
           v.isApproved = true;
+          if (v.method === '請購中') {
+            v.method = '請購';
+            v.isProcuring = false;
+            conv++;
+          }
           v.sendDate = sendDate;
           v.sendDateDisplay = sendDisp;
           v.sendDateRoc = sendRoc;
@@ -2618,7 +2775,7 @@
       });
       state.selectedPendingSet = {};
       trialRecomputeClientState();
-      showToast('🧪 [體驗模式] 已模擬核准 ' + hit + ' 張動支單並鎖定為唯讀（未寫入試算表）！', 'success');
+      showToast('🧪 [體驗模式] 已模擬核准 ' + hit + ' 張動支單' + (conv > 0 ? '（' + conv + ' 張「請購中」已轉「請購」）' : '') + '並鎖定為唯讀！', 'success');
       return true;
     }
 
@@ -2667,8 +2824,11 @@
     if (!voucher) return;
     document.getElementById('detailModalTitle').textContent =
       (isJustSaved ? '✅ 儲存成功｜' : '') + '簽證號：' + (voucher.voucherCode || '(無)');
+    const isProcModal = !voucher.isApproved && voucher.method === '請購中';
     document.getElementById('detailModalSubtitle').textContent =
-      (voucher.isApproved ? '🔒 已審核鎖定（送出日期：' + (voucher.sendDateDisplay || voucher.sendDate) + '）' : '⏳ 待審核（尚未押送出動支單日期）') +
+      (voucher.isApproved
+        ? '🔒 已審核鎖定（送出日期：' + (voucher.sendDateDisplay || voucher.sendDate) + '）'
+        : (isProcModal ? '🛒 請購中（已先預扣目前餘額，待核銷轉正式「請購」）' : '⏳ 待審核（尚未押送出動支單日期）')) +
       ' · 建立者：' + (voucher.creator || '-');
 
     const payeeCardsHtml = (voucher.payees || []).map(function (p, i) {
@@ -2692,17 +2852,17 @@
     }).join('');
 
     const quickApproveBarHtml = (!voucher.isApproved && (isReviewer() || isTrialUser()))
-      ? '<div class="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 flex flex-wrap items-center justify-between gap-3">' +
-          '<div class="text-xs sm:text-sm text-emerald-950 font-semibold">' +
-            '<span>' + (isTrialUser() ? '🧪 體驗模式：可測試核准押日' : '✅ 管理員／審核者快速核准') + '</span>' +
-            '<div class="text-[11px] font-normal text-emerald-800 mt-0.5">押上「送出動支單日期」後將計入當月實支並鎖定為唯讀</div>' +
+      ? '<div class="p-3.5 rounded-xl ' + (isProcModal ? 'bg-violet-50 border-violet-300' : 'bg-emerald-50 border-emerald-300') + ' border flex flex-wrap items-center justify-between gap-3">' +
+          '<div class="text-xs sm:text-sm ' + (isProcModal ? 'text-violet-950' : 'text-emerald-950') + ' font-semibold">' +
+            '<span>' + (isProcModal ? '🛒 請購核銷完成' : (isTrialUser() ? '🧪 體驗模式：可測試核准押日' : '✅ 管理員／審核者快速核准')) + '</span>' +
+            '<div class="text-[11px] font-normal ' + (isProcModal ? 'text-violet-800' : 'text-emerald-800') + ' mt-0.5">' + (isProcModal ? '核准後自動將「請購中」轉為正式「請購」、押送出日並鎖定唯讀' : '押上「送出動支單日期」後將計入當月實支並鎖定為唯讀') + '</div>' +
           '</div>' +
           '<div class="flex flex-wrap items-center gap-2">' +
             '<div class="flex flex-col items-end">' +
               '<input type="date" id="modalQuickApproveDate" class="form-input !py-1.5 text-xs sm:text-sm bg-white" value="' + esc(todayIso()) + '" />' +
-              '<span id="modalQuickApproveRoc" class="text-[10.5px] text-emerald-700 font-medium mt-0.5">' + esc(isoToRoc(todayIso())) + '</span>' +
+              '<span id="modalQuickApproveRoc" class="text-[10.5px] ' + (isProcModal ? 'text-violet-700' : 'text-emerald-700') + ' font-medium mt-0.5">' + esc(isoToRoc(todayIso())) + '</span>' +
             '</div>' +
-            '<button type="button" id="modalQuickApproveBtn" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-bold shadow-sm whitespace-nowrap">✅ 核准押日</button>' +
+            '<button type="button" id="modalQuickApproveBtn" class="px-4 py-2 rounded-lg ' + (isProcModal ? 'bg-violet-600 hover:bg-violet-700' : 'bg-emerald-600 hover:bg-emerald-700') + ' text-white text-xs sm:text-sm font-bold shadow-sm whitespace-nowrap">' + (isProcModal ? '✅ 核銷轉「請購」押日' : '✅ 核准押日') + '</button>' +
           '</div>' +
         '</div>'
       : '';
@@ -3461,9 +3621,22 @@
 
       const projCard = ev.target.closest('.toggle-proj-card');
       if (projCard) {
+        const xferBtn = ev.target.closest('.open-internal-transfer-btn');
+        if (xferBtn) {
+          ev.stopPropagation();
+          openInternalTransferModal(xferBtn.getAttribute('data-proj'));
+          return;
+        }
         const pName = projCard.getAttribute('data-proj');
         state.expandedProjectNames[pName] = !state.expandedProjectNames[pName];
         renderProjectsOverview();
+        return;
+      }
+
+      const xferBtnOuter = ev.target.closest('.open-internal-transfer-btn');
+      if (xferBtnOuter) {
+        ev.stopPropagation();
+        openInternalTransferModal(xferBtnOuter.getAttribute('data-proj'));
         return;
       }
 
@@ -3509,10 +3682,12 @@
       }
     };
 
+    document.getElementById('f_method').addEventListener('change', updateMethodProcuringHint);
     document.getElementById('methodQuickPills').addEventListener('click', function (ev) {
       const pill = ev.target.closest('.method-pill');
       if (pill) {
         document.getElementById('f_method').value = pill.getAttribute('data-method');
+        updateMethodProcuringHint();
       }
     });
 
@@ -3817,16 +3992,548 @@
       });
     }
 
+    // --- 加減簽／支出收回分頁事件 ---
+    const asDateEl = document.getElementById('as_date');
+    if (asDateEl && !asDateEl.value) asDateEl.value = todayIso();
+    const asSingleBtn = document.getElementById('addSubModeSingleBtn');
+    const asTransferBtn = document.getElementById('addSubModeTransferBtn');
+    if (asSingleBtn && asTransferBtn) {
+      asSingleBtn.onclick = function () { setAddSubMode('SINGLE'); };
+      asTransferBtn.onclick = function () { setAddSubMode('TRANSFER'); };
+    }
+    ['as_method', 'as_code3', 'as_customCode', 'as_fromCode3', 'as_fromCustomCode', 'as_toCode3', 'as_toCustomCode'].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('change', updateAddSubCodePreview);
+        el.addEventListener('input', updateAddSubCodePreview);
+      }
+    });
+    const asForm = document.getElementById('addSubForm');
+    if (asForm) asForm.onsubmit = handleAddSubSubmit;
+    const asFilterMethod = document.getElementById('asFilterMethod');
+    const asFilterKw = document.getElementById('asFilterKeyword');
+    if (asFilterMethod) asFilterMethod.onchange = renderAddSubTable;
+    if (asFilterKw) asFilterKw.oninput = renderAddSubTable;
+    const asTbody = document.getElementById('addSubTbody');
+    if (asTbody) {
+      asTbody.addEventListener('click', function (ev) {
+        const delBtn = ev.target.closest('.as-del-btn');
+        if (!delBtn) return;
+        const rowNum = Number(delBtn.getAttribute('data-row'));
+        const code = delBtn.getAttribute('data-code') || '';
+        const method = delBtn.getAttribute('data-method') || '';
+        const rec = state.addSubRecords.find(function (r) {
+          return Number(r.sheetRow) === rowNum && r.code === code && r.method === method;
+        });
+        if (rec) handleDeleteAddSub(rec);
+      });
+    }
+
+    // --- 計畫內經費勻用與歷史紀錄事件 ---
+    const openItHistBtn = document.getElementById('openInternalTransferHistoryBtn');
+    if (openItHistBtn) {
+      openItHistBtn.onclick = function () {
+        renderInternalTransferHistory();
+        openModal('internalTransferHistoryModal');
+      };
+    }
+    const itHistKw = document.getElementById('itHistoryFilterKeyword');
+    if (itHistKw) itHistKw.oninput = renderInternalTransferHistory;
+    ['it_fromCode3', 'it_toCode3', 'it_amount'].forEach(function (id) {
+      const el = document.getElementById(id);
+      if (el) {
+        el.addEventListener('change', updateInternalTransferPreview);
+        el.addEventListener('input', updateInternalTransferPreview);
+      }
+    });
+    const itForm = document.getElementById('internalTransferForm');
+    if (itForm) itForm.onsubmit = handleInternalTransferSubmit;
+
     // --- 關閉 Modal 通用處理 ---
     document.querySelectorAll('.close-modal-btn').forEach(function (btn) {
       btn.onclick = function () { closeModal(btn.getAttribute('data-close')); };
     });
-    ['detailModal', 'printModal'].forEach(function (mid) {
+    ['detailModal', 'printModal', 'internalTransferModal', 'internalTransferHistoryModal'].forEach(function (mid) {
       const backdrop = document.getElementById(mid);
-      backdrop.addEventListener('click', function (ev) {
-        if (ev.target === backdrop) closeModal(mid);
-      });
+      if (backdrop) {
+        backdrop.addEventListener('click', function (ev) {
+          if (ev.target === backdrop) closeModal(mid);
+        });
+      }
     });
+  }
+
+  // =========================================================================
+  // --- 分頁 5：⚖️ 加減簽／支出收回管理（管理員／審核者專用） ---
+  // =========================================================================
+
+  function setAddSubMode(mode) {
+    state.addSubMode = mode === 'TRANSFER' ? 'TRANSFER' : 'SINGLE';
+    const isXfer = state.addSubMode === 'TRANSFER';
+    const singleBtn = document.getElementById('addSubModeSingleBtn');
+    const xferBtn = document.getElementById('addSubModeTransferBtn');
+    const singleBox = document.getElementById('addSubSingleFields');
+    const xferBox = document.getElementById('addSubTransferFields');
+    if (singleBox) singleBox.classList.toggle('hidden', isXfer);
+    if (xferBox) xferBox.classList.toggle('hidden', !isXfer);
+    if (singleBtn && xferBtn) {
+      singleBtn.className = isXfer
+        ? 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-700 hover:bg-white'
+        : 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-blue-600 text-white';
+      xferBtn.className = isXfer
+        ? 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-indigo-600 text-white'
+        : 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-700 hover:bg-white';
+    }
+    updateAddSubCodePreview();
+  }
+
+  function populateAddSubSubjectSelects() {
+    const sbm = (state.budgetOverview && state.budgetOverview.subjectBalanceMap) || {};
+    const options = state.voucherTypes.map(function (vt) {
+      const sb = sbm[vt.baseCode] || sbm[vt.short3];
+      const balStr = sb ? ('（目前餘額 $' + fmtMoney(sb.balance) + '）') : '';
+      return '<option value="' + esc(vt.short3) + '">' + esc(vt.short3 + ' - ' + (vt.prefix || vt.category) + balStr) + '</option>';
+    }).join('');
+    ['as_code3', 'as_fromCode3', 'as_toCode3'].forEach(function (id) {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      const prev = sel.value;
+      sel.innerHTML = options;
+      if (prev && Array.from(sel.options).some(function (o) { return o.value === prev; })) {
+        sel.value = prev;
+      }
+    });
+  }
+
+  function previewNextAddSubCode(code3, method) {
+    if (!code3) return '-';
+    if (method === '收回') {
+      const vt = state.voucherTypeMap[code3];
+      if (vt && vt.baseCode && state.nextSerialMap[vt.baseCode]) {
+        return code3 + state.nextSerialMap[vt.baseCode] + '（與簽付池共用）';
+      }
+      return code3 + '001（與簽付池共用）';
+    }
+    const next2 = state.nextAddSub2Map[code3] || '01';
+    return code3 + next2;
+  }
+
+  function updateAddSubCodePreview() {
+    const c3 = (document.getElementById('as_code3') && document.getElementById('as_code3').value) || '';
+    const mth = (document.getElementById('as_method') && document.getElementById('as_method').value) || '加簽';
+    const custom = (document.getElementById('as_customCode') && document.getElementById('as_customCode').value.trim()) || '';
+    const prevEl = document.getElementById('as_codePreview');
+    if (prevEl) {
+      prevEl.textContent = custom
+        ? ('將使用手動輸入號碼：' + custom + (mth === '收回' ? '（會驗證不與簽付號重複）' : ''))
+        : ('自動預覽配號：' + previewNextAddSubCode(c3, mth));
+      prevEl.className = 'text-[11px] font-semibold mt-1 ' + (mth === '收回' ? 'text-indigo-700' : 'text-blue-700');
+    }
+    const fromC3 = (document.getElementById('as_fromCode3') && document.getElementById('as_fromCode3').value) || '';
+    const fromCus = (document.getElementById('as_fromCustomCode') && document.getElementById('as_fromCustomCode').value.trim()) || '';
+    const fromPrev = document.getElementById('as_fromPreview');
+    if (fromPrev) fromPrev.textContent = fromCus || previewNextAddSubCode(fromC3, '減簽');
+
+    const toC3 = (document.getElementById('as_toCode3') && document.getElementById('as_toCode3').value) || '';
+    const toCus = (document.getElementById('as_toCustomCode') && document.getElementById('as_toCustomCode').value.trim()) || '';
+    const toPrev = document.getElementById('as_toPreview');
+    if (toPrev) toPrev.textContent = toCus || previewNextAddSubCode(toC3, '加簽');
+  }
+
+  function renderAddSubTab() {
+    if (!document.getElementById('tab-addsub')) return;
+    populateAddSubSubjectSelects();
+    const dEl = document.getElementById('as_date');
+    if (dEl && !dEl.value) dEl.value = todayIso();
+    updateAddSubCodePreview();
+    renderAddSubTable();
+  }
+
+  function renderAddSubTable() {
+    const tbody = document.getElementById('addSubTbody');
+    const sumBar = document.getElementById('asSummaryBar');
+    if (!tbody) return;
+    const fMethod = (document.getElementById('asFilterMethod') && document.getElementById('asFilterMethod').value) || 'ALL';
+    const kw = normText((document.getElementById('asFilterKeyword') && document.getElementById('asFilterKeyword').value) || '');
+
+    const filtered = (state.addSubRecords || []).filter(function (r) {
+      if (fMethod !== 'ALL' && r.method !== fMethod) return false;
+      if (kw) {
+        const hay = normText(r.code + ' ' + r.code3 + ' ' + r.subjectName + ' ' + r.purpose + ' ' + r.note + ' ' + r.source + ' ' + r.method);
+        if (hay.indexOf(kw) === -1) return false;
+      }
+      return true;
+    });
+
+    let sumAdd = 0, sumRed = 0, sumRec = 0;
+    filtered.forEach(function (r) {
+      if (r.method === '加簽') sumAdd += r.amount;
+      else if (r.method === '減簽') sumRed += r.amount;
+      else if (r.method === '收回') sumRec += r.amount;
+    });
+    if (sumBar) {
+      sumBar.innerHTML =
+        '<span>共 <strong>' + filtered.length + '</strong> 筆</span>' +
+        '<span class="text-emerald-700">加簽 +$' + fmtMoney(sumAdd) + '</span>' +
+        '<span class="text-amber-700">減簽 -$' + fmtMoney(sumRed) + '</span>' +
+        '<span class="text-indigo-700">收回 +$' + fmtMoney(sumRec) + '</span>';
+    }
+
+    if (filtered.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="py-10 text-center text-slate-400">無相符的加減簽／支出收回紀錄</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = filtered.slice(0, 200).map(function (r) {
+      const mBadge = r.method === '加簽'
+        ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800">➕ 加簽</span>'
+        : (r.method === '減簽'
+          ? '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">➖ 減簽</span>'
+          : '<span class="px-2 py-0.5 rounded-full text-xs font-semibold bg-indigo-100 text-indigo-800">↩️ 收回</span>');
+      const details = [
+        r.source ? ('來源：' + r.source) : '',
+        r.purpose || '',
+        r.note ? ('備註：' + r.note) : ''
+      ].filter(Boolean).join(' ｜ ');
+
+      return (
+        '<tr class="hover:bg-slate-50">' +
+          '<td class="py-2.5 px-3 whitespace-nowrap text-xs text-slate-600">' + esc(r.dateDisplay || r.dateIso || '-') + '</td>' +
+          '<td class="py-2.5 px-3 whitespace-nowrap">' + mBadge + '</td>' +
+          '<td class="py-2.5 px-3 font-mono font-bold text-blue-800 whitespace-nowrap">' + esc(r.code || '-') + '</td>' +
+          '<td class="py-2.5 px-3 text-xs"><strong class="font-mono text-slate-700">' + esc(r.code3) + '</strong> ' + esc(r.subjectName || '') + '</td>' +
+          '<td class="py-2.5 px-3 text-right font-mono font-bold whitespace-nowrap">$' + fmtMoney(r.amount) + '</td>' +
+          '<td class="py-2.5 px-3 text-xs text-slate-600">' + esc(details || '-') + '</td>' +
+          '<td class="py-2.5 px-3 text-center whitespace-nowrap">' +
+            '<button type="button" class="as-del-btn px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold" data-row="' + esc(r.sheetRow) + '" data-code="' + esc(r.code) + '" data-method="' + esc(r.method) + '">🗑️ 刪除</button>' +
+          '</td>' +
+        '</tr>'
+      );
+    }).join('');
+  }
+
+  async function handleAddSubSubmit(ev) {
+    ev.preventDefault();
+    if (!isReviewer() && !isTrialUser()) {
+      showToast('僅管理員與審核者可操作加減簽／支出收回！', 'error');
+      return;
+    }
+    const mode = state.addSubMode || 'SINGLE';
+    const date = (document.getElementById('as_date').value || todayIso()).trim();
+    const amount = Math.round(Number(document.getElementById('as_amount').value || 0));
+    const source = document.getElementById('as_source').value.trim();
+    const purpose = document.getElementById('as_purpose').value.trim();
+    const note = document.getElementById('as_note').value.trim();
+    if (!amount || amount <= 0) {
+      showToast('請輸入大於 0 的金額。', 'error');
+      document.getElementById('as_amount').focus();
+      return;
+    }
+
+    const payload = { mode: mode, date: date, amount: amount, source: source, purpose: purpose, note: note };
+    if (mode === 'TRANSFER') {
+      payload.fromCode3 = document.getElementById('as_fromCode3').value;
+      payload.toCode3 = document.getElementById('as_toCode3').value;
+      payload.fromCustomCode = document.getElementById('as_fromCustomCode').value.trim();
+      payload.toCustomCode = document.getElementById('as_toCustomCode').value.trim();
+      if (payload.fromCode3 === payload.toCode3) {
+        showToast('轉出科目與轉入科目不可相同！', 'error');
+        return;
+      }
+    } else {
+      payload.method = document.getElementById('as_method').value;
+      payload.code3 = document.getElementById('as_code3').value;
+      payload.customCode = document.getElementById('as_customCode').value.trim();
+    }
+
+    if (isTrialUser()) {
+      if (!state.trialBaseline) captureTrialBaseline();
+      const dm = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+      const dispDate = dm ? (Number(dm[2]) + '/' + Number(dm[3])) : date;
+      const vtOf = function (c3) { return state.voucherTypeMap[c3] || {}; };
+      if (mode === 'TRANSFER') {
+        const fCode = payload.fromCustomCode || (payload.fromCode3 + (state.nextAddSub2Map[payload.fromCode3] || '01'));
+        const tCode = payload.toCustomCode || (payload.toCode3 + (state.nextAddSub2Map[payload.toCode3] || '01'));
+        const tag = '勻支 ' + payload.fromCode3 + '→' + payload.toCode3 + (purpose ? '：' + purpose : '');
+        state.addSubRecords.unshift({ sheetRow: -Date.now() - 1, dateIso: date, dateDisplay: dispDate, code: tCode, code3: payload.toCode3, subjectName: vtOf(payload.toCode3).prefix || '', amount: amount, purpose: tag, note: note, source: source, method: '加簽' });
+        state.addSubRecords.unshift({ sheetRow: -Date.now(), dateIso: date, dateDisplay: dispDate, code: fCode, code3: payload.fromCode3, subjectName: vtOf(payload.fromCode3).prefix || '', amount: amount, purpose: tag, note: note, source: source, method: '減簽' });
+      } else {
+        let finalCode = payload.customCode;
+        if (!finalCode) {
+          if (payload.method === '收回') {
+            const vt = vtOf(payload.code3);
+            finalCode = payload.code3 + ((vt.baseCode && state.nextSerialMap[vt.baseCode]) || '001');
+          } else {
+            finalCode = payload.code3 + (state.nextAddSub2Map[payload.code3] || '01');
+          }
+        }
+        state.addSubRecords.unshift({ sheetRow: -Date.now(), dateIso: date, dateDisplay: dispDate, code: finalCode, code3: payload.code3, subjectName: vtOf(payload.code3).prefix || '', amount: amount, purpose: purpose, note: note, source: source, method: payload.method });
+      }
+      trialRecomputeClientState();
+      showToast('🧪 [體驗模式] 已模擬寫入「加減簽」並重算經費餘額與取號池（未寫入試算表）！', 'success');
+      document.getElementById('as_amount').value = '';
+      document.getElementById('as_customCode').value = '';
+      document.getElementById('as_fromCustomCode').value = '';
+      document.getElementById('as_toCustomCode').value = '';
+      return;
+    }
+
+    if (state.isBusy) return;
+    setActionOverlay(true, '正在寫入「加減簽」工作表...', '正在更新試算表並同步重算「經費統計表」與簽付流水號池，請稍候。');
+    try {
+      const res = await callGasApi('createAddSubRecord', payload);
+      if (!res || !res.success) {
+        showToast((res && res.error) || '寫入失敗', 'error');
+        return;
+      }
+      if (res.data) applyInitialData(res.data);
+      showToast(res.message || '已成功寫入！', 'success');
+      document.getElementById('as_amount').value = '';
+      document.getElementById('as_customCode').value = '';
+      document.getElementById('as_fromCustomCode').value = '';
+      document.getElementById('as_toCustomCode').value = '';
+      document.getElementById('as_purpose').value = '';
+      document.getElementById('as_note').value = '';
+    } catch (err) {
+      showToast('連線失敗：' + err.message, 'error');
+    } finally {
+      setActionOverlay(false);
+    }
+  }
+
+  async function handleDeleteAddSub(rec) {
+    if (!rec || state.isBusy) return;
+    const msg = (isTrialUser() ? '🧪 [體驗模式] 僅從畫面移除：\n\n' : '') +
+      '確定要刪除這筆「' + rec.method + ' ' + rec.code + '」（金額 $' + fmtMoney(rec.amount) + '）嗎？';
+    if (!confirm(msg)) return;
+
+    if (isTrialUser()) {
+      if (!state.trialBaseline) captureTrialBaseline();
+      state.addSubRecords = state.addSubRecords.filter(function (r) { return r !== rec; });
+      trialRecomputeClientState();
+      showToast('🧪 [體驗模式] 已模擬刪除「' + rec.method + ' ' + rec.code + '」。', 'success');
+      return;
+    }
+
+    setActionOverlay(true, '正在刪除加減簽紀錄...', '正在更新「加減簽」工作表並重算經費總覽，請稍候。');
+    try {
+      const res = await callGasApi('deleteAddSubRecord', {
+        sheetRow: rec.sheetRow,
+        code: rec.code,
+        method: rec.method
+      });
+      if (!res || !res.success) {
+        showToast((res && res.error) || '刪除失敗', 'error');
+        return;
+      }
+      if (res.data) applyInitialData(res.data);
+      showToast(res.message || '已刪除紀錄', 'success');
+    } catch (err) {
+      showToast('刪除連線失敗：' + err.message, 'error');
+    } finally {
+      setActionOverlay(false);
+    }
+  }
+
+  // =========================================================================
+  // --- 第 8 項：🔄 小計畫內部經費勻用與紀錄查詢 ---
+  // =========================================================================
+
+  function openInternalTransferModal(projectName) {
+    const bo = state.budgetOverview;
+    const proj = bo && bo.projectMap && bo.projectMap[projectName];
+    if (!proj) {
+      showToast('找不到該計畫資料。', 'error');
+      return;
+    }
+    if (proj.status === '結案') {
+      showToast('此計畫已結案，不可進行內部勻用。', 'error');
+      return;
+    }
+    if (!proj.allocations || proj.allocations.length === 0) {
+      showToast('此計畫目前無已匡列金額的科目可轉出。', 'warn');
+      return;
+    }
+    state.currentTransferProject = proj;
+    document.getElementById('it_projectNameText').textContent = proj.name;
+    document.getElementById('it_projectBudgetSummary').textContent =
+      '總預算：$' + fmtMoney(proj.totalBudget) + ' ｜ 已用：$' + fmtMoney(proj.usedTotal) + ' ｜ 目前剩餘：$' + fmtMoney(proj.remaining) + '（勻用後總預算維持不變）';
+
+    const fromSel = document.getElementById('it_fromCode3');
+    fromSel.innerHTML = proj.allocations.map(function (a) {
+      return '<option value="' + esc(a.code3) + '">' + esc(a.code3 + ' ' + a.subjectName) + '（餘額 $' + fmtMoney(a.remaining) + ' / 匡列 $' + fmtMoney(a.allocated) + '）</option>';
+    }).join('');
+
+    const toSel = document.getElementById('it_toCode3');
+    const allSubs = (bo.controlSubjectCodes && bo.controlSubjectCodes.length > 0)
+      ? bo.controlSubjectCodes
+      : state.voucherTypes.map(function (vt) { return { code3: vt.short3, subjectName: vt.prefix || vt.category }; });
+    const allocMap = {};
+    proj.allocations.forEach(function (a) { allocMap[a.code3] = a; });
+    toSel.innerHTML = allSubs.map(function (s) {
+      const ex = allocMap[s.code3];
+      const tag = ex ? ('（本計畫目前 $' + fmtMoney(ex.allocated) + '）') : '（本計畫目前 $0）';
+      return '<option value="' + esc(s.code3) + '">' + esc(s.code3 + ' ' + s.subjectName) + tag + '</option>';
+    }).join('');
+    if (proj.allocations.length >= 2) {
+      toSel.value = proj.allocations[1].code3;
+    } else if (toSel.options.length > 1 && toSel.value === fromSel.value) {
+      toSel.selectedIndex = 1;
+    }
+
+    document.getElementById('it_amount').value = '';
+    document.getElementById('it_reason').value = '';
+    updateInternalTransferPreview();
+    openModal('internalTransferModal');
+  }
+
+  function updateInternalTransferPreview() {
+    const proj = state.currentTransferProject;
+    const box = document.getElementById('it_previewBox');
+    if (!proj || !box) return;
+    const fromCode = document.getElementById('it_fromCode3').value;
+    const toCode = document.getElementById('it_toCode3').value;
+    const amt = Math.round(Number(document.getElementById('it_amount').value || 0));
+    const fromAlloc = (proj.allocations || []).find(function (a) { return a.code3 === fromCode; });
+    const toAlloc = (proj.allocations || []).find(function (a) { return a.code3 === toCode; });
+
+    if (!amt || amt <= 0) {
+      box.classList.add('hidden');
+      return;
+    }
+    if (fromCode === toCode) {
+      box.className = 'mt-2 p-3 rounded-lg border text-xs bg-red-50 border-red-200 text-red-800';
+      box.textContent = '⚠️ 轉出科目與轉入科目不可相同。';
+      box.classList.remove('hidden');
+      return;
+    }
+    const maxAvail = fromAlloc ? Math.min(fromAlloc.allocated, fromAlloc.remaining) : 0;
+    const isOver = amt > maxAvail;
+    const afterFrom = fromAlloc ? (fromAlloc.allocated - amt) : 0;
+    const afterTo = (toAlloc ? toAlloc.allocated : 0) + amt;
+
+    box.className = 'mt-2 p-3 rounded-lg border text-xs space-y-1 ' + (isOver ? 'bg-red-50 border-red-300 text-red-900' : 'bg-violet-50 border-violet-200 text-violet-950');
+    box.innerHTML =
+      '<div>➖ <strong>' + esc(fromCode) + '</strong> 匡列額：$' + fmtMoney(fromAlloc ? fromAlloc.allocated : 0) + ' ➔ <strong>$' + fmtMoney(afterFrom) + '</strong>（剩餘可用 $' + fmtMoney(fromAlloc ? fromAlloc.remaining : 0) + '）</div>' +
+      '<div>➕ <strong>' + esc(toCode) + '</strong> 匡列額：$' + fmtMoney(toAlloc ? toAlloc.allocated : 0) + ' ➔ <strong>$' + fmtMoney(afterTo) + '</strong></div>' +
+      (isOver ? '<div class="font-bold text-red-700 pt-1">⚠️ 超出轉出科目剩餘可用額度（最多可轉 $' + fmtMoney(Math.max(0, maxAvail)) + '）！</div>' : '');
+    box.classList.remove('hidden');
+  }
+
+  async function handleInternalTransferSubmit(ev) {
+    ev.preventDefault();
+    const proj = state.currentTransferProject;
+    if (!proj) return;
+    const fromCode3 = document.getElementById('it_fromCode3').value;
+    const toCode3 = document.getElementById('it_toCode3').value;
+    const amount = Math.round(Number(document.getElementById('it_amount').value || 0));
+    const reason = document.getElementById('it_reason').value.trim();
+
+    if (fromCode3 === toCode3) {
+      showToast('轉出科目與轉入科目不可相同。', 'error');
+      return;
+    }
+    if (!amount || amount <= 0) {
+      showToast('請輸入大於 0 的勻用金額。', 'error');
+      return;
+    }
+    if (!reason) {
+      showToast('請填寫勻用事由說明。', 'error');
+      return;
+    }
+    const fromAlloc = (proj.allocations || []).find(function (a) { return a.code3 === fromCode3; });
+    if (!fromAlloc || amount > Math.min(fromAlloc.allocated, fromAlloc.remaining)) {
+      showToast('金額超過轉出科目剩餘可用額度！', 'error');
+      return;
+    }
+
+    if (isTrialUser()) {
+      if (!state.trialBaseline) captureTrialBaseline();
+      const sbm = (state.budgetOverview && state.budgetOverview.subjectBalanceMap) || {};
+      fromAlloc.allocated -= amount;
+      fromAlloc.remaining -= amount;
+      let toAlloc = (proj.allocations || []).find(function (a) { return a.code3 === toCode3; });
+      if (toAlloc) {
+        toAlloc.allocated += amount;
+        toAlloc.remaining += amount;
+      } else {
+        const subInfo = sbm[toCode3] || state.voucherTypeMap[toCode3] || {};
+        proj.allocations.push({
+          code3: toCode3,
+          baseCode: subInfo.voucherBaseCode || subInfo.baseCode || '',
+          subjectName: subInfo.subjectName || subInfo.prefix || '',
+          allocated: amount,
+          used: 0,
+          remaining: amount
+        });
+      }
+      state.internalTransfers.unshift({
+        time: todayIso() + ' (模擬)',
+        operator: (state.user && state.user.username) || '體驗帳號',
+        projectName: proj.name,
+        fromSubject: fromCode3 + ' ' + fromAlloc.subjectName,
+        toSubject: toCode3 + ' ' + ((sbm[toCode3] && sbm[toCode3].subjectName) || ''),
+        amount: amount,
+        reason: reason
+      });
+      // 同步更新 baseline 內專案副本僅為避免 trialRecomputeClientState 覆蓋模擬勻用
+      if (state.trialBaseline && state.trialBaseline.budgetOverview && state.trialBaseline.budgetOverview.projects) {
+        const bp = state.trialBaseline.budgetOverview.projects.find(function (x) { return x.name === proj.name; });
+        if (bp) bp.allocations = JSON.parse(JSON.stringify(proj.allocations));
+      }
+      trialRecomputeClientState();
+      closeModal('internalTransferModal');
+      showToast('🧪 [體驗模式] 已模擬執行計畫內勻用（未寫入試算表）！', 'success');
+      return;
+    }
+
+    if (state.isBusy) return;
+    setActionOverlay(true, '正在執行計畫內經費勻用...', '正在更新「組內經費及補助款預控」公式並寫入「內部勻用紀錄」，請稍候。');
+    try {
+      const res = await callGasApi('createInternalTransfer', {
+        projectName: proj.name,
+        fromCode3: fromCode3,
+        toCode3: toCode3,
+        amount: amount,
+        reason: reason
+      });
+      if (!res || !res.success) {
+        showToast((res && res.error) || '內部勻用失敗', 'error');
+        return;
+      }
+      if (res.data) applyInitialData(res.data);
+      closeModal('internalTransferModal');
+      showToast(res.message || '已完成計畫內勻用！', 'success');
+    } catch (err) {
+      showToast('連線失敗：' + err.message, 'error');
+    } finally {
+      setActionOverlay(false);
+    }
+  }
+
+  function renderInternalTransferHistory() {
+    const tbody = document.getElementById('itHistoryTbody');
+    if (!tbody) return;
+    const kw = normText((document.getElementById('itHistoryFilterKeyword') && document.getElementById('itHistoryFilterKeyword').value) || '');
+    const list = (state.internalTransfers || []).filter(function (r) {
+      if (!kw) return true;
+      return normText(r.time + ' ' + r.operator + ' ' + r.projectName + ' ' + r.fromSubject + ' ' + r.toSubject + ' ' + r.reason).indexOf(kw) !== -1;
+    });
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="7" class="py-10 text-center text-slate-400">目前尚無內部勻用紀錄</td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(function (r) {
+      return '<tr class="hover:bg-slate-50">' +
+        '<td class="py-2.5 px-3 whitespace-nowrap font-mono text-xs text-slate-600">' + esc(r.time) + '</td>' +
+        '<td class="py-2.5 px-3 whitespace-nowrap text-xs font-semibold text-slate-800">' + esc(r.operator) + '</td>' +
+        '<td class="py-2.5 px-3 text-xs font-semibold text-indigo-800">' + esc(r.projectName) + '</td>' +
+        '<td class="py-2.5 px-3 text-xs text-amber-900">➖ ' + esc(r.fromSubject) + '</td>' +
+        '<td class="py-2.5 px-3 text-xs text-emerald-900">➕ ' + esc(r.toSubject) + '</td>' +
+        '<td class="py-2.5 px-3 text-right font-mono font-bold text-blue-800 whitespace-nowrap">$' + fmtMoney(r.amount) + '</td>' +
+        '<td class="py-2.5 px-3 text-xs text-slate-600">' + esc(r.reason) + '</td>' +
+      '</tr>';
+    }).join('');
   }
 
   // =========================================================================

@@ -333,6 +333,9 @@
           <button type="button" class="nav-tab" data-tab="approval">
             ✅ 審核作業 <span id="pendingCountBadge" class="ml-1 px-1.5 py-0.2 text-xs rounded-full bg-amber-500 text-white font-bold">0</span>
           </button>
+          <button type="button" id="navTabAddSub" class="nav-tab hidden" data-tab="addsub">
+            ⚖️ 加減簽／支出收回
+          </button>
         </nav>
       </div>
     </header>
@@ -414,8 +417,11 @@
                 📑 補助案及代辦經費總覽
               </button>
             </div>
-            <div class="text-xs text-slate-500">
-              點擊任一專案或簽證號科目可展開明細，或一鍵帶入新增簽付
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="openInternalTransferHistoryBtn" class="px-3 py-1.5 rounded-lg bg-violet-50 hover:bg-violet-100 text-violet-800 border border-violet-200 text-xs font-semibold">
+                📜 內部勻用紀錄 (<span id="internalTransferCountBadge">0</span>)
+              </button>
+              <span class="text-xs text-slate-500 hidden sm:inline">點擊任一專案或科目可展開明細</span>
             </div>
           </div>
 
@@ -524,6 +530,9 @@
                 <label for="f_method" class="form-label">動支方式 (E欄) <span class="text-red-500">*</span></label>
                 <select id="f_method" class="form-select"></select>
                 <div id="methodQuickPills" class="flex flex-wrap gap-1.5 mt-1.5"></div>
+                <div id="methodProcuringHint" class="hidden mt-1.5 p-2 rounded-lg bg-violet-50 border border-violet-200 text-[11px] text-violet-900 leading-relaxed">
+                  🛒 <strong>「請購中」預扣模式</strong>：經費來源請直接選真正計畫（如預框-五感玩具）。送出後系統會<strong>立即先從經費統計表「目前餘額」預扣金額</strong>（與主計系統一致），且未押送出日前可隨時修改或刪除釋放額度；核銷完成時按「核銷轉『請購』押日」即自動改為正式「請購」並鎖定。
+                </div>
               </div>
 
               <!-- 建檔日期預覽 (B欄) -->
@@ -641,6 +650,7 @@
               <select id="recFilterStatus" class="form-select">
                 <option value="ALL">全部狀態</option>
                 <option value="PENDING">⏳ 待審核（可修改/刪除）</option>
+                <option value="PROCURING">🛒 請購中（已預扣、待核銷轉請購）</option>
                 <option value="APPROVED">🔒 已審核鎖定（唯讀）</option>
               </select>
             </div>
@@ -759,6 +769,140 @@
                 </tr>
               </thead>
               <tbody id="approvalTbody" class="divide-y divide-slate-100"></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- =============================================================== -->
+      <!-- 分頁 5：⚖️ 加減簽／支出收回管理（管理員／審核者專用） -->
+      <!-- =============================================================== -->
+      <section id="tab-addsub" class="tab-panel hidden space-y-5">
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-5 sm:p-6 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3 pb-3 border-b border-slate-200">
+            <div>
+              <h2 class="text-lg font-bold text-slate-800">⚖️ 整體經費加減簽／支出收回管理</h2>
+              <p class="text-xs text-slate-500 mt-1 leading-relaxed">
+                寫入現有「<strong>加減簽</strong>」工作表（維持 A~G 與 L 欄結構不變），並自動連動「經費統計表」AG/AH/AI 欄。
+                <br/>※ 「<strong>支出收回</strong>」共用 6 碼／18 碼簽付流水號池（如 <code>130020</code>），系統自動避開與簽付資料重複配號。
+              </p>
+            </div>
+            <div class="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5">
+              <button type="button" id="addSubModeSingleBtn" class="px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-blue-600 text-white">
+                📝 單筆登錄（加／減／收回）
+              </button>
+              <button type="button" id="addSubModeTransferBtn" class="px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-700 hover:bg-white">
+                🔀 跨科目成對勻支（一減一加）
+              </button>
+            </div>
+          </div>
+
+          <form id="addSubForm" class="space-y-4" novalidate>
+            <!-- 共用欄位：日期、金額、計畫來源、用途、備註 -->
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+              <div class="md:col-span-3">
+                <label for="as_date" class="form-label">日期 (A欄) <span class="text-red-500">*</span></label>
+                <input type="date" id="as_date" class="form-input" />
+              </div>
+              <div class="md:col-span-3">
+                <label for="as_amount" class="form-label">金額 (C欄，新臺幣) <span class="text-red-500">*</span></label>
+                <input type="number" min="1" step="1" id="as_amount" class="form-input font-mono font-bold text-blue-800" placeholder="請輸入正整數金額" />
+              </div>
+              <div class="md:col-span-6">
+                <label for="as_source" class="form-label">計畫來源 (F欄，選填)</label>
+                <input type="text" id="as_source" class="form-input" placeholder="例如：中央撥補回填、組內科目勻支..." />
+              </div>
+            </div>
+
+            <!-- 模式 A：單筆登錄 -->
+            <div id="addSubSingleFields" class="grid grid-cols-1 md:grid-cols-12 gap-3.5 p-4 rounded-xl bg-slate-50 border border-slate-200">
+              <div class="md:col-span-3">
+                <label for="as_method" class="form-label">動支方式 (G欄) <span class="text-red-500">*</span></label>
+                <select id="as_method" class="form-select font-semibold">
+                  <option value="加簽">➕ 加簽（5碼）</option>
+                  <option value="減簽">➖ 減簽（5碼）</option>
+                  <option value="收回">↩️ 支出收回（6碼共用簽付池）</option>
+                </select>
+              </div>
+              <div class="md:col-span-5">
+                <label for="as_code3" class="form-label">簽證號科目 (3碼) <span class="text-red-500">*</span></label>
+                <select id="as_code3" class="form-select"></select>
+              </div>
+              <div class="md:col-span-4">
+                <label for="as_customCode" class="form-label">加減號／收回號 (B欄，選填微調)</label>
+                <input type="text" id="as_customCode" class="form-input font-mono" placeholder="留空即自動配號" />
+                <div id="as_codePreview" class="text-[11px] text-blue-700 font-semibold mt-1">自動預覽配號：-</div>
+              </div>
+            </div>
+
+            <!-- 模式 B：跨科目成對勻支 -->
+            <div id="addSubTransferFields" class="hidden grid grid-cols-1 md:grid-cols-12 gap-3.5 p-4 rounded-xl bg-indigo-50/60 border border-indigo-200">
+              <div class="md:col-span-4">
+                <label for="as_fromCode3" class="form-label text-amber-900">➖ 轉出科目（寫入「減簽」）<span class="text-red-500">*</span></label>
+                <select id="as_fromCode3" class="form-select"></select>
+              </div>
+              <div class="md:col-span-2">
+                <label for="as_fromCustomCode" class="form-label text-amber-900">減簽號（選填）</label>
+                <input type="text" id="as_fromCustomCode" class="form-input font-mono text-xs" placeholder="自動" />
+                <div id="as_fromPreview" class="text-[11px] text-amber-800 mt-1 font-mono">-</div>
+              </div>
+              <div class="md:col-span-4">
+                <label for="as_toCode3" class="form-label text-emerald-900">➕ 轉入科目（寫入「加簽」）<span class="text-red-500">*</span></label>
+                <select id="as_toCode3" class="form-select"></select>
+              </div>
+              <div class="md:col-span-2">
+                <label for="as_toCustomCode" class="form-label text-emerald-900">加簽號（選填）</label>
+                <input type="text" id="as_toCustomCode" class="form-input font-mono text-xs" placeholder="自動" />
+                <div id="as_toPreview" class="text-[11px] text-emerald-800 mt-1 font-mono">-</div>
+              </div>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
+              <div class="md:col-span-5">
+                <label for="as_purpose" class="form-label">用途說明 (D欄)</label>
+                <input type="text" id="as_purpose" class="form-input" placeholder="例如：原墊付其他計畫經費，中央撥補收回" />
+              </div>
+              <div class="md:col-span-4">
+                <label for="as_note" class="form-label">備註 (E欄，選填)</label>
+                <input type="text" id="as_note" class="form-input" placeholder="文號或補充說明" />
+              </div>
+              <div class="md:col-span-3">
+                <button type="submit" id="as_submitBtn" class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-sm">
+                  💾 送出寫入「加減簽」
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>
+
+        <!-- 歷史紀錄查詢 -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+          <div class="p-4 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center gap-2">
+              <select id="asFilterMethod" class="form-select !w-auto !py-1.5 text-xs sm:text-sm">
+                <option value="ALL">全部類型</option>
+                <option value="加簽">➕ 加簽</option>
+                <option value="減簽">➖ 減簽</option>
+                <option value="收回">↩️ 支出收回</option>
+              </select>
+              <input type="text" id="asFilterKeyword" class="form-input !w-64 !py-1.5 text-xs sm:text-sm" placeholder="搜尋代碼、科目、用途、備註..." />
+            </div>
+            <div id="asSummaryBar" class="flex flex-wrap gap-3 text-xs font-semibold text-slate-700"></div>
+          </div>
+          <div class="overflow-x-auto">
+            <table class="min-w-full text-sm border-collapse">
+              <thead>
+                <tr class="bg-slate-100 text-slate-700 border-b border-slate-200 text-left">
+                  <th class="py-2.5 px-3 whitespace-nowrap">日期</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">方式</th>
+                  <th class="py-2.5 px-3 whitespace-nowrap">加減／收回號</th>
+                  <th class="py-2.5 px-3">科目 (3碼)</th>
+                  <th class="py-2.5 px-3 text-right whitespace-nowrap">金額</th>
+                  <th class="py-2.5 px-3">計畫來源 / 用途 / 備註</th>
+                  <th class="py-2.5 px-3 text-center whitespace-nowrap">操作</th>
+                </tr>
+              </thead>
+              <tbody id="addSubTbody" class="divide-y divide-slate-100"></tbody>
             </table>
           </div>
         </div>
@@ -883,6 +1027,93 @@
       <!-- A4 列印版面預覽區 -->
       <div id="printAreaContainer" class="p-4 sm:p-6 overflow-y-auto bg-slate-200/80 flex-1">
         <div id="printSheetPaper" class="voucher-print-sheet"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- Modal C：🔄 小計畫內部經費勻用 (#internalTransferModal) -->
+  <!-- ===================================================================== -->
+  <div id="internalTransferModal" class="modal-backdrop">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div class="px-6 py-4 border-b border-slate-200 bg-violet-50 flex items-center justify-between">
+        <div>
+          <h3 class="text-lg font-bold text-violet-950">🔄 計畫內經費勻用</h3>
+          <p class="text-xs text-violet-800 mt-0.5">不寫入「加減簽」亦不影響會計系統；直接保留 <code>=原額-金額 / =原額+金額</code> 公式軌跡並記錄於「內部勻用紀錄」。</p>
+        </div>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="internalTransferModal">&times;</button>
+      </div>
+      <form id="internalTransferForm" class="p-6 space-y-4 overflow-y-auto" novalidate>
+        <div class="p-3 rounded-xl bg-slate-50 border border-slate-200">
+          <div class="text-xs text-slate-500">目標辦理中計畫</div>
+          <div id="it_projectNameText" class="text-base font-bold text-slate-800 mt-0.5">-</div>
+          <div id="it_projectBudgetSummary" class="text-xs text-slate-600 mt-1"></div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+          <div>
+            <label for="it_fromCode3" class="form-label text-amber-900">➖ 轉出科目（扣減）<span class="text-red-500">*</span></label>
+            <select id="it_fromCode3" class="form-select"></select>
+          </div>
+          <div>
+            <label for="it_toCode3" class="form-label text-emerald-900">➕ 轉入科目（增加）<span class="text-red-500">*</span></label>
+            <select id="it_toCode3" class="form-select"></select>
+          </div>
+        </div>
+
+        <div>
+          <label for="it_amount" class="form-label">勻用金額（新臺幣正整數）<span class="text-red-500">*</span></label>
+          <input type="number" min="1" step="1" id="it_amount" class="form-input font-mono font-bold text-blue-800" placeholder="例如：2000" />
+          <div id="it_previewBox" class="hidden mt-2 p-3 rounded-lg border text-xs space-y-1"></div>
+        </div>
+
+        <div>
+          <label for="it_reason" class="form-label">勻用事由說明 <span class="text-red-500">*</span></label>
+          <input type="text" id="it_reason" class="form-input" placeholder="例如：實際執行時一般事務費不足，自演出費餘額勻用" />
+        </div>
+
+        <div class="pt-3 border-t border-slate-200 flex justify-end gap-2">
+          <button type="button" class="close-modal-btn px-4 py-2 rounded-lg border border-slate-300 text-slate-700 text-sm font-semibold hover:bg-slate-100" data-close="internalTransferModal">取消</button>
+          <button type="submit" id="it_submitBtn" class="px-5 py-2 rounded-lg bg-violet-600 hover:bg-violet-700 text-white text-sm font-bold shadow-sm">
+            ✅ 確認執行內部勻用
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ===================================================================== -->
+  <!-- Modal D：📜 內部勻用紀錄查詢 (#internalTransferHistoryModal) -->
+  <!-- ===================================================================== -->
+  <div id="internalTransferHistoryModal" class="modal-backdrop">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[88vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200 bg-violet-50 flex items-center justify-between gap-3">
+        <div>
+          <h3 class="text-lg font-bold text-violet-950">📜 小計畫內部勻用紀錄</h3>
+          <p class="text-xs text-violet-800">資料來源：試算表「內部勻用紀錄」工作表</p>
+        </div>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="internalTransferHistoryModal">&times;</button>
+      </div>
+      <div class="p-4 border-b border-slate-200 bg-slate-50">
+        <input type="text" id="itHistoryFilterKeyword" class="form-input max-w-sm" placeholder="搜尋計畫名稱、操作者、科目或事由..." />
+      </div>
+      <div class="p-4 overflow-y-auto flex-1">
+        <div class="overflow-x-auto rounded-lg border border-slate-200">
+          <table class="min-w-full text-xs sm:text-sm border-collapse">
+            <thead>
+              <tr class="bg-slate-100 text-slate-700 border-b border-slate-200 text-left">
+                <th class="py-2.5 px-3 whitespace-nowrap">時間</th>
+                <th class="py-2.5 px-3 whitespace-nowrap">操作者</th>
+                <th class="py-2.5 px-3">計畫名稱</th>
+                <th class="py-2.5 px-3">轉出科目</th>
+                <th class="py-2.5 px-3">轉入科目</th>
+                <th class="py-2.5 px-3 text-right whitespace-nowrap">勻用金額</th>
+                <th class="py-2.5 px-3">事由說明</th>
+              </tr>
+            </thead>
+            <tbody id="itHistoryTbody" class="divide-y divide-slate-100"></tbody>
+          </table>
+        </div>
       </div>
     </div>
   </div>
