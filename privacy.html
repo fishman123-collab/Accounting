@@ -1,41 +1,154 @@
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>隱私權政策與資料使用說明｜2026 南市圖推廣組經費控管系統</title>
-  <script src="https://cdn.tailwindcss.com"></script>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>隱私權政策｜南市圖館員自動化整合系統（Privacy Policy）</title>
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 32px 16px;
+      font-family: "Microsoft JhengHei", "Noto Sans TC", Arial, sans-serif;
+      line-height: 1.75;
+      color: #1f2937;
+      background: #f3f4f6;
+    }
+    .container {
+      max-width: 820px;
+      margin: 0 auto;
+      background: #fff;
+      border-radius: 12px;
+      padding: 36px 40px;
+      box-shadow: 0 4px 20px rgba(15, 23, 42, 0.08);
+    }
+    h1 {
+      margin: 0 0 8px;
+      font-size: 26px;
+      color: #0f4c81;
+    }
+    .meta {
+      font-size: 13px;
+      color: #6b7280;
+      margin-bottom: 24px;
+      padding-bottom: 16px;
+      border-bottom: 2px solid #e5e7eb;
+    }
+    h2 {
+      margin: 26px 0 10px;
+      font-size: 18px;
+      color: #1e3a8a;
+      border-left: 4px solid #0f4c81;
+      padding-left: 10px;
+    }
+    p, li {
+      font-size: 15px;
+    }
+    ul {
+      padding-left: 22px;
+      margin: 8px 0 14px;
+    }
+    .divider {
+      margin: 36px 0 24px;
+      border-top: 2px dashed #cbd5e1;
+    }
+    .badge {
+      display: inline-block;
+      background: #e0f2fe;
+      color: #0369a1;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-weight: bold;
+      margin-bottom: 8px;
+    }
+    footer {
+      margin-top: 28px;
+      padding-top: 16px;
+      border-top: 1px solid #e5e7eb;
+      font-size: 13px;
+      color: #6b7280;
+    }
+    @media (max-width: 600px) {
+      .container { padding: 24px 20px; }
+    }
+  </style>
 </head>
-<body class="bg-slate-50 text-slate-800 min-h-screen py-10 px-4">
-  <div class="max-w-3xl mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 p-6 sm:p-10 space-y-6">
-    <div class="border-b border-slate-200 pb-4">
-      <h1 class="text-2xl font-bold text-slate-900">隱私權政策與資料使用說明</h1>
-      <p class="text-sm text-slate-500 mt-1">適用系統：2026 南市圖推廣組經費控管系統（臺南市立圖書館推廣服務組內部業務作業系統）</p>
+<body>
+  <main class="container">
+    <span class="badge">公開隱私權政策 / Public Privacy Policy</span>
+    <h1>南市圖館員自動化整合系統 — 隱私權政策</h1>
+    <div class="meta">
+      適用產品：南市圖館員自動化整合系統（Chrome 擴充功能 V5.0）<br>
+      最後更新日期：2026 年 12 月 25 日
     </div>
 
-    <section class="space-y-2 text-sm leading-relaxed text-slate-700">
-      <h2 class="text-base font-bold text-slate-900">一、資料蒐集目的與範圍</h2>
-      <p>本系統僅供臺南市立圖書館推廣服務組內部授權人員進行經費預控、簽付資料登打、審核與動支單作業使用。當您使用 Google 帳號登入本系統時，系統僅透過 Google Identity Services 取得您的基本身分識別資訊（電子郵件信箱、顯示名稱與個人大頭貼網址），不會要求存取您的 Google 雲端硬碟、Gmail 信件內容或其他敏感個人資料。</p>
-    </section>
+    <p>「南市圖館員自動化整合系統」（以下簡稱「本擴充功能」）係專為臺南市立圖書館內部館員打造的行政輔助工具，協助處理活動報到、活動自動填報、場地租借管理、規費收據開立、主計會計系統簽付連動與常用單據套印作業。我們重視您的隱私權與資料安全，特此說明本擴充功能如何存取、使用及保護相關資料。</p>
 
-    <section class="space-y-2 text-sm leading-relaxed text-slate-700">
-      <h2 class="text-base font-bold text-slate-900">二、身分驗證與資料儲存方式</h2>
-      <ul class="list-disc pl-5 space-y-1">
-        <li><strong>白名單驗證：</strong>您登入的電子郵件信箱僅用於比對機關內部維護之「辦公室人員」授權名單，非名單內帳號無法進入系統或讀取任何業務資料。</li>
-        <li><strong>承辦姓名帶入：</strong>核對授權後，系統將自動帶入您的同仁姓名作為預設「建立者」欄位與操作角色權限。</li>
-        <li><strong>業務資料保存：</strong>您於系統填報之簽付與經費資料均直接儲存於機關管控之 Google 試算表內，不會傳送或轉售予任何第三方。</li>
-      </ul>
-    </section>
+    <h2>一、蒐集與存取的資料類型</h2>
+    <ul>
+      <li><strong>Google 授權資訊（OAuth 2.0）：</strong>透過 Chrome 內建 <code>chrome.identity</code> 機制取得授權權杖（Token），僅用於讀寫使用者經授權存取之指定臺南市立圖書館業務試算表（如場租紀錄、收費活動、領據／退費名單、難字字庫）。</li>
+      <li><strong>本機暫存設定：</strong>使用瀏覽器本機 <code>chrome.storage.local</code> 暫存使用者的介面偏好（例如承辦人姓名、分機、常用網站快取、單據列印暫存資料與難字字庫快取）。</li>
+      <li><strong>公務網頁互動資料：</strong>僅在使用者主動點擊操作按鈕時，於使用者當前開啟的指定公務網頁（如場地租借後台、規費罰鍰暨歲入管理系統、主計總處預算執行系統）讀取或輔助填入對應表單欄位。</li>
+    </ul>
 
-    <section class="space-y-2 text-sm leading-relaxed text-slate-700">
-      <h2 class="text-base font-bold text-slate-900">三、資料安全與聯絡方式</h2>
-      <p>所有前後端連線皆採 HTTPS 加密傳輸，並於後端強制執行身分與審核權限檢查。如對本系統隱私權或帳號授權有任何疑問，請聯繫系統管理員：<a href="mailto:fishman123@tnml.tn.edu.tw" class="text-blue-600 hover:underline font-medium">fishman123@tnml.tn.edu.tw</a>。</p>
-    </section>
+    <h2>二、資料使用目的</h2>
+    <p>所有存取之資料<strong>僅限於執行館內行政輔助功能</strong>，包括：</p>
+    <ul>
+      <li>顯示與同步場地租借、活動報到、排程及經費簽付案件清單。</li>
+      <li>在使用者明確觸發後，協助將資料帶入指定公務系統表單以減少人工重複登打錯誤。</li>
+      <li>產生臨時收據、領據等 A4 列印預覽畫面。</li>
+      <li>提供難字拆解查詢與字庫補充。</li>
+    </ul>
 
-    <div class="pt-4 border-t border-slate-200 flex justify-between items-center text-xs text-slate-500">
-      <span>最後更新日期：2026 年 12 月 16 日</span>
-      <a href="./index.html" class="px-4 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white font-semibold text-sm">返回系統登入頁</a>
+    <h2>三、資料儲存、安全與第三方共享聲明</h2>
+    <ul>
+      <li>本擴充功能<strong>不會</strong>將任何使用者資料販售、出租、交換或提供予任何廣告商、資料仲介或與公務無關之第三方。</li>
+      <li>本擴充功能<strong>不會</strong>將 Google 使用者資料用於廣告投放、個人化行銷或信用評估，且遵循 <strong>Google API 服務使用者資料政策（含「有限使用」要求）</strong>。</li>
+      <li>所有業務試算表資料皆儲存於使用者既有授權之 Google Workspace 雲端硬碟與試算表中；本機暫存資料僅存留於使用者本機 Chrome 瀏覽器內。</li>
+    </ul>
+
+    <h2>四、權限使用說明</h2>
+    <ul>
+      <li><code>sidePanel</code>：於瀏覽器右側開啟常駐工作台，讓館員在操作左側公務網頁時不被彈出視窗關閉中斷。</li>
+      <li><code>identity</code>：進行 Google 帳號授權，以安全讀寫使用者有權限之館內試算表。</li>
+      <li><code>storage</code>：於本機暫存使用者偏好設定、字庫快取與待列印單據資料。</li>
+      <li><code>tabs</code> / <code>activeTab</code> / <code>scripting</code>：僅在使用者主動執行操作時，針對目標公務分頁進行表單輔助填寫或欄位讀取。</li>
+      <li><code>clipboardWrite</code>：支援使用者點擊「複製」按鈕時將結果文字（如備註、金額、難字拆解結果）寫入剪貼簿。</li>
+    </ul>
+
+    <h2>五、資料保留與刪除方式</h2>
+    <p>您可隨時透過以下方式清除本機資料與撤銷授權：</p>
+    <ul>
+      <li>於 Chrome 擴充功能管理頁面（<code>chrome://extensions/</code>）停用或移除本擴充功能，瀏覽器將自動清除所有本機 <code>chrome.storage.local</code> 資料。</li>
+      <li>前往 Google 帳號的「安全性 ＞ 您與第三方應用程式及服務的連結」，隨時撤銷本擴充功能對 Google 試算表的存取權限。</li>
+    </ul>
+
+    <h2>六、隱私權政策修訂與聯絡方式</h2>
+    <p>若本擴充功能因業務需求更新資料處理方式，我們將於此頁面更新政策內容與日期。如對本隱私權政策有任何疑問，請聯繫：</p>
+    <ul>
+      <li>聯絡信箱：<a href="mailto:tnpl@tnml.tn.edu.tw">tnpl@tnml.tn.edu.tw</a></li>
+    </ul>
+
+    <div class="divider"></div>
+
+    <h1>Privacy Policy (English Summary)</h1>
+    <div class="meta">
+      Product: Tainan Public Library Staff Automation System (Chrome Extension V5.0)<br>
+      Last Updated: December 25, 2026
     </div>
-  </div>
+    <p>This Chrome extension is an internal administrative assistant built exclusively for authorized staff of Tainan Public Library. It streamlines event check-in, event form autofill, venue rental management, fee receipt preparation, accounting voucher workflows, and document printing inside the browser Side Panel.</p>
+    <ul>
+      <li><strong>Data Accessed:</strong> OAuth 2.0 tokens via <code>chrome.identity</code> (solely to read/write authorized library Google Sheets), local user preferences in <code>chrome.storage.local</code>, and active form fields on government/library web portals only when explicitly triggered by the user.</li>
+      <li><strong>Data Usage:</strong> Accessed data is used strictly to perform the administrative features requested by the user inside the extension.</li>
+      <li><strong>No Sale or Third-Party Sharing:</strong> We do not sell, rent, or transfer user data to advertisers or unrelated third parties. The extension complies with the Google API Services User Data Policy, including the Limited Use requirements.</li>
+      <li><strong>Permissions:</strong> <code>sidePanel</code> keeps the workspace open beside active portals; <code>identity</code> authenticates Google Sheets access; <code>storage</code> caches preferences and print data locally; <code>tabs</code>/<code>activeTab</code>/<code>scripting</code> assist with user-initiated form actions; <code>clipboardWrite</code> supports one-click copy buttons.</li>
+      <li><strong>Data Deletion &amp; Contact:</strong> Users can clear local data by uninstalling the extension and revoke Google access anytime from their Google Account security settings. Questions may be directed to <a href="mailto:tnpl@tnml.tn.edu.tw">tnpl@tnml.tn.edu.tw</a>.</li>
+    </ul>
+
+    <footer>
+      © 2026 臺南市立圖書館行政輔助工具（Tainan Public Library Internal Administrative Tool）
+    </footer>
+  </main>
 </body>
 </html>
