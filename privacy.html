@@ -79,15 +79,15 @@
     <span class="badge">公開隱私權政策 / Public Privacy Policy</span>
     <h1>南市圖館員自動化整合系統 — 隱私權政策</h1>
     <div class="meta">
-      適用產品：南市圖館員自動化整合系統（Chrome 擴充功能 V5.0）<br>
-      最後更新日期：2026 年 12 月 25 日
+      適用產品：南市圖館員自動化整合系統（Chrome 擴充功能 V5.1）<br>
+      最後更新日期：2026 年 12 月 26 日
     </div>
 
     <p>「南市圖館員自動化整合系統」（以下簡稱「本擴充功能」）係專為臺南市立圖書館內部館員打造的行政輔助工具，協助處理活動報到、活動自動填報、場地租借管理、規費收據開立、主計會計系統簽付連動與常用單據套印作業。我們重視您的隱私權與資料安全，特此說明本擴充功能如何存取、使用及保護相關資料。</p>
 
     <h2>一、蒐集與存取的資料類型</h2>
     <ul>
-      <li><strong>Google 授權資訊（OAuth 2.0）：</strong>透過 Chrome 內建 <code>chrome.identity</code> 機制取得授權權杖（Token），僅用於讀寫使用者經授權存取之指定臺南市立圖書館業務試算表（如場租紀錄、收費活動、領據／退費名單、難字字庫）。</li>
+      <li><strong>Google 帳號與授權資訊（OAuth 2.0 / <code>identity.email</code>）：</strong>透過 Chrome 內建 <code>chrome.identity</code> 機制取得授權權杖（Token）與當前登入之 Google 帳號電子郵件，僅用於（1）讀寫使用者經授權存取之指定臺南市立圖書館業務試算表（如場租紀錄、收費活動、領據／退費名單、難字字庫、創客設備與優惠券管理），以及（2）比對館內「辦公室人員」名冊自動帶入預設承辦人資訊，不會用於行銷或外傳。</li>
       <li><strong>本機暫存設定：</strong>使用瀏覽器本機 <code>chrome.storage.local</code> 暫存使用者的介面偏好（例如承辦人姓名、分機、常用網站快取、單據列印暫存資料與難字字庫快取）。</li>
       <li><strong>公務網頁互動資料：</strong>僅在使用者主動點擊操作按鈕時，於使用者當前開啟的指定公務網頁（如場地租借後台、規費罰鍰暨歲入管理系統、主計總處預算執行系統）讀取或輔助填入對應表單欄位。</li>
     </ul>
@@ -97,7 +97,7 @@
     <ul>
       <li>顯示與同步場地租借、活動報到、排程及經費簽付案件清單。</li>
       <li>在使用者明確觸發後，協助將資料帶入指定公務系統表單以減少人工重複登打錯誤。</li>
-      <li>產生臨時收據、領據等 A4 列印預覽畫面。</li>
+      <li>產生臨時收據、領據與創客設備／多元優惠券等 A4 列印預覽畫面，並協助進行經費餘額與加減簽對帳核對。</li>
       <li>提供難字拆解查詢與字庫補充。</li>
     </ul>
 
@@ -111,7 +111,7 @@
     <h2>四、權限使用說明</h2>
     <ul>
       <li><code>sidePanel</code>：於瀏覽器右側開啟常駐工作台，讓館員在操作左側公務網頁時不被彈出視窗關閉中斷。</li>
-      <li><code>identity</code>：進行 Google 帳號授權，以安全讀寫使用者有權限之館內試算表。</li>
+      <li><code>identity</code> / <code>identity.email</code>：進行 Google 帳號授權以安全讀寫館內試算表，並讀取當前登入之 Google 信箱自動比對「辦公室人員」帶入預設承辦人。</li>
       <li><code>storage</code>：於本機暫存使用者偏好設定、字庫快取與待列印單據資料。</li>
       <li><code>tabs</code> / <code>activeTab</code> / <code>scripting</code>：僅在使用者主動執行操作時，針對目標公務分頁進行表單輔助填寫或欄位讀取。</li>
       <li><code>clipboardWrite</code>：支援使用者點擊「複製」按鈕時將結果文字（如備註、金額、難字拆解結果）寫入剪貼簿。</li>
@@ -134,15 +134,15 @@
 
     <h1>Privacy Policy (English Summary)</h1>
     <div class="meta">
-      Product: Tainan Public Library Staff Automation System (Chrome Extension V5.0)<br>
-      Last Updated: December 25, 2026
+      Product: Tainan Public Library Staff Automation System (Chrome Extension V5.1)<br>
+      Last Updated: December 26, 2026
     </div>
-    <p>This Chrome extension is an internal administrative assistant built exclusively for authorized staff of Tainan Public Library. It streamlines event check-in, event form autofill, venue rental management, fee receipt preparation, accounting voucher workflows, and document printing inside the browser Side Panel.</p>
+    <p>This Chrome extension is an internal administrative assistant built exclusively for authorized staff of Tainan Public Library. It streamlines event check-in, event form autofill, venue rental management, fee receipt preparation, accounting voucher/adjustment reconciliation, coupon batch printing, and document printing inside the browser Side Panel.</p>
     <ul>
-      <li><strong>Data Accessed:</strong> OAuth 2.0 tokens via <code>chrome.identity</code> (solely to read/write authorized library Google Sheets), local user preferences in <code>chrome.storage.local</code>, and active form fields on government/library web portals only when explicitly triggered by the user.</li>
+      <li><strong>Data Accessed:</strong> OAuth 2.0 tokens and the signed-in Google account email via <code>chrome.identity</code> and <code>identity.email</code> (solely to read/write authorized library Google Sheets and match the user's staff profile for default officer selection), local user preferences in <code>chrome.storage.local</code>, and active form fields on government/library web portals only when explicitly triggered by the user.</li>
       <li><strong>Data Usage:</strong> Accessed data is used strictly to perform the administrative features requested by the user inside the extension.</li>
       <li><strong>No Sale or Third-Party Sharing:</strong> We do not sell, rent, or transfer user data to advertisers or unrelated third parties. The extension complies with the Google API Services User Data Policy, including the Limited Use requirements.</li>
-      <li><strong>Permissions:</strong> <code>sidePanel</code> keeps the workspace open beside active portals; <code>identity</code> authenticates Google Sheets access; <code>storage</code> caches preferences and print data locally; <code>tabs</code>/<code>activeTab</code>/<code>scripting</code> assist with user-initiated form actions; <code>clipboardWrite</code> supports one-click copy buttons.</li>
+      <li><strong>Permissions:</strong> <code>sidePanel</code> keeps the workspace open beside active portals; <code>identity</code> and <code>identity.email</code> authenticate Google Sheets access and match the default staff profile; <code>storage</code> caches preferences, custom officer labels, and print data locally; <code>tabs</code>/<code>activeTab</code>/<code>scripting</code> assist with user-initiated form actions; <code>clipboardWrite</code> supports one-click copy buttons.</li>
       <li><strong>Data Deletion &amp; Contact:</strong> Users can clear local data by uninstalling the extension and revoke Google access anytime from their Google Account security settings. Questions may be directed to <a href="mailto:fishman123@tnml.tn.edu.tw">fishman123@tnml.tn.edu.tw</a>.</li>
     </ul>
 
