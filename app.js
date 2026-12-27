@@ -251,6 +251,40 @@
     return r === '審核者' || r === '管理員';
   }
 
+  function isProjectController() {
+    return getEffectiveRole() === '計畫預控';
+  }
+
+  function getManagedCode3Set() {
+    const list = (state.activeContext && Array.isArray(state.activeContext.managedCode3List))
+      ? state.activeContext.managedCode3List
+      : [];
+    const s = {};
+    list.forEach(function (c) { if (c) s[String(c).trim()] = true; });
+    return s;
+  }
+
+  function canEditVoucher(v) {
+    if (!v) return false;
+    if (!v.isApproved) return true;
+    if (isReviewer() || isTrialUser()) return true;
+    if (isProjectController()) {
+      const mSet = getManagedCode3Set();
+      return Boolean(v.code3 && mSet[v.code3]);
+    }
+    return false;
+  }
+
+  function canEditProject(p) {
+    if (!p) return false;
+    if (isReviewer() || isTrialUser()) return true;
+    if (isProjectController()) {
+      const mSet = getManagedCode3Set();
+      return (p.allocations || []).some(function (a) { return a.code3 && mSet[a.code3]; });
+    }
+    return false;
+  }
+
   function isTrialUser() {
     return getEffectiveRole() === '體驗帳號';
   }
@@ -526,6 +560,10 @@
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800';
     } else if (effRole === '審核者') {
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800';
+    } else if (effRole === '計畫預控') {
+      const mg = (state.activeContext && state.activeContext.managedGroups) || (state.user && state.user.managedGroups) || [];
+      roleEl.textContent = '🧭 計畫預控' + (mg.length > 0 ? '（' + mg.join('、') + '）' : '');
+      roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-teal-100 text-teal-800 border border-teal-300';
     } else {
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800';
     }
@@ -588,7 +626,7 @@
     }
     const navAddSub = document.getElementById('navTabAddSub');
     if (navAddSub) {
-      navAddSub.classList.toggle('hidden', !(isReviewer() || trialMode));
+      navAddSub.classList.toggle('hidden', !(isReviewer() || isProjectController() || trialMode));
     }
     const nyBtn = document.getElementById('openNewYearModalBtn');
     if (nyBtn) {
@@ -1367,8 +1405,8 @@
               '<div><div class="text-[11px] text-slate-400">已使用' + (p.pendingUsed > 0 ? ' (含待審 $' + fmtMoney(p.pendingUsed) + ')' : '') + '</div><div class="font-mono font-semibold text-sm text-slate-800">$' + fmtMoney(p.usedTotal) + '</div></div>' +
               '<div><div class="text-[11px] text-slate-400">目前剩餘</div><div class="font-mono font-bold text-base ' + remClass + '">$' + fmtMoney(p.remaining) + '</div></div>' +
               '<div class="flex flex-wrap items-center gap-1.5">' +
-                (isReviewer()
-                  ? '<button type="button" class="open-edit-project-btn px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold" data-proj="' + esc(p.name) + '">⚙️ 調額/狀態</button>'
+                (canEditProject(p)
+                  ? '<button type="button" class="open-edit-project-btn px-2 py-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 text-xs font-semibold" data-proj="' + esc(p.name) + '">' + (isReviewer() || isTrialUser() ? '⚙️ 調額/狀態' : '🧭 調控管額度') + '</button>'
                   : '') +
                 (isReviewer() && p.status !== '結案' && p.remaining > 0
                   ? '<button type="button" class="release-project-btn px-2 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-semibold" data-proj="' + esc(p.name) + '">🔓 結案釋出</button>'
@@ -1657,17 +1695,23 @@
     currentPmMode = mode === 'EDIT' ? 'EDIT' : 'CREATE';
     currentPmProjectName = projectName || '';
     const isEdit = currentPmMode === 'EDIT';
+    const isCtrlOnly = isProjectController() && !isReviewer() && !isTrialUser();
+    const managedSet = isCtrlOnly ? getManagedCode3Set() : null;
     const bo = state.budgetOverview;
     const p = (isEdit && bo && bo.projectMap) ? bo.projectMap[projectName] : null;
 
-    document.getElementById('pm_modalTitle').textContent = isEdit ? ('⚙️ 調整計畫額度與狀態：' + projectName) : '➕ 新增預控計畫';
+    document.getElementById('pm_modalTitle').textContent = isEdit
+      ? ((isCtrlOnly ? '🧭 調整控管計畫額度：' : '⚙️ 調整計畫額度與狀態：') + projectName)
+      : '➕ 新增預控計畫';
     document.getElementById('pm_modalSub').textContent = isEdit
-      ? '可增列新簽證號經費或加減現有科目（不受原總預算限制），保留公式軌跡。'
+      ? (isCtrlOnly ? '您為「計畫預控」角色，僅可增減您所控管計畫項下之簽證號額度（市預算／非控管科目已鎖定唯讀）。' : '可增列新簽證號經費或加減現有科目（不受原總預算限制），保留公式軌跡。')
       : '新增後將寫入「組內經費及補助款預控」並同步加入經費來源選單。';
     document.getElementById('pm_name').value = isEdit ? projectName : '';
     document.getElementById('pm_name').readOnly = isEdit;
     document.getElementById('pm_status').value = p ? (p.status || '辦理中') : (isReviewer() ? '辦理中' : '簽辦中');
+    document.getElementById('pm_status').disabled = isCtrlOnly;
     document.getElementById('pm_period').value = p ? (p.period || '') : '';
+    document.getElementById('pm_period').readOnly = isCtrlOnly;
     document.getElementById('pm_allocLabel').textContent = isEdit ? '增減簽證號額度（輸入正數增列、負數減列）' : '初始匡列簽證號額度';
     document.getElementById('pm_reason').value = '';
     document.getElementById('pm_reasonWrap').classList.toggle('hidden', !isEdit);
@@ -1675,7 +1719,11 @@
     const curBox = document.getElementById('pm_currentAllocBox');
     if (isEdit && p) {
       const chips = (p.allocations || []).map(function (a) {
-        return '<span class="px-2 py-0.5 rounded bg-white border border-slate-200 font-mono">' + esc(a.code3) + ' 匡 $' + fmtMoney(a.allocated) + ' / 餘 $' + fmtMoney(a.remaining) + '</span>';
+        const locked = isCtrlOnly && !managedSet[a.code3];
+        return '<span class="px-2 py-0.5 rounded border font-mono ' + (locked ? 'bg-slate-100 border-slate-300 text-slate-500' : 'bg-white border-teal-300 text-slate-800') + '">' +
+          (locked ? '🔒 ' : '') + esc(a.code3) + ' 匡 $' + fmtMoney(a.allocated) + ' / 餘 $' + fmtMoney(a.remaining) +
+          (locked ? ' (非控管)' : '') +
+        '</span>';
       }).join('');
       curBox.innerHTML = '<div class="font-bold text-slate-700 mb-1">目前匡列總額：$' + fmtMoney(p.totalBudget) + '｜已使用：$' + fmtMoney(p.usedTotal) + '｜剩餘：$' + fmtMoney(p.remaining) + '</div>' +
         '<div class="flex flex-wrap gap-1.5">' + (chips || '<span class="text-slate-400">尚無匡列科目</span>') + '</div>';
@@ -2063,6 +2111,15 @@
     if (mInp) mInp.value = voucher.voucherCode || '';
     updateManualVoucherPreview();
     document.getElementById('f_summary').value = voucher.summary || '';
+    state.lastAutoSummaryPrefix = voucher.source ? (voucher.source + '-') : '';
+    const editBannerTitle = document.getElementById('editingVoucherCodeText');
+    if (editBannerTitle) {
+      editBannerTitle.textContent = (voucher.voucherCode || '') + (voucher.isApproved ? '（已審核單更正・保留原送出日）' : '');
+    }
+    const submitTxt = document.getElementById('submitVoucherBtnText');
+    if (submitTxt && voucher.isApproved) {
+      submitTxt.textContent = isTrialUser() ? '🧪 模擬更正已審核簽付單' : '🔧 確認更正已審核簽付單';
+    }
 
     const container = document.getElementById('payeesContainer');
     container.innerHTML = '';
@@ -3344,11 +3401,16 @@
         const payeeNames = v.payees.map(function (p) { return p.payeeName || '(未填)'; }).slice(0, 2).join('、') +
           (v.payees.length > 2 ? ' 等' + v.payees.length + '人' : '');
 
-        // 嚴格遵守規則：若已審核完畢，僅可搜尋檢視（及列印動支單／複製為新單），絕不顯示修改或刪除按鈕
-        const editDeleteBtns = v.isApproved
-          ? ''
-          : '<button type="button" class="rec-edit-btn px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold" data-key="' + esc(v.groupKey) + '">✏️ 修改</button>' +
+        // 待審核單可修改／刪除；已審核單對「管理員／審核者」或該科目「計畫預控」開放【更正】（保留原送出日）
+        let editDeleteBtns = '';
+        if (!v.isApproved) {
+          editDeleteBtns =
+            '<button type="button" class="rec-edit-btn px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold" data-key="' + esc(v.groupKey) + '">✏️ 修改</button>' +
             '<button type="button" class="rec-del-btn px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold" data-key="' + esc(v.groupKey) + '">🗑️ 刪除</button>';
+        } else if (canEditVoucher(v)) {
+          editDeleteBtns =
+            '<button type="button" class="rec-edit-btn px-2 py-1 rounded bg-orange-50 hover:bg-orange-100 text-orange-900 border border-orange-300 text-xs font-semibold" data-key="' + esc(v.groupKey) + '" title="更正已審核簽付單（保留原送出動支單日期）">🔧 更正</button>';
+        }
 
         return (
           '<tr class="hover:bg-slate-50 transition">' +
@@ -4855,6 +4917,30 @@
     // --- 經費來源下拉 (f_source) ---
     const srcInput = document.getElementById('f_source');
     const srcDd = document.getElementById('sourceDropdown');
+    const syncSourcePrefixToSummary = function (newSrcRaw) {
+      const sumEl = document.getElementById('f_summary');
+      if (!sumEl) return;
+      const newSrc = String(newSrcRaw || '').trim();
+      const newPfx = newSrc ? (newSrc + '-') : '';
+      const oldPfx = String(state.lastAutoSummaryPrefix || '');
+      let curVal = sumEl.value || '';
+
+      if (oldPfx && curVal.indexOf(oldPfx) === 0) {
+        curVal = curVal.slice(oldPfx.length);
+      }
+      if (newPfx) {
+        if (!curVal.trim()) {
+          sumEl.value = newPfx;
+        } else if (curVal.indexOf(newPfx) !== 0) {
+          sumEl.value = newPfx + curVal;
+        } else {
+          sumEl.value = curVal;
+        }
+      } else if (oldPfx && (sumEl.value || '') === oldPfx) {
+        sumEl.value = '';
+      }
+      state.lastAutoSummaryPrefix = newPfx;
+    };
     const showSourceDd = function (kwRaw) {
       const kw = normText(kwRaw);
       const pm = (state.budgetOverview && state.budgetOverview.projectMap) || {};
@@ -4877,15 +4963,18 @@
       srcDd.querySelectorAll('.combo-item').forEach(function (el) {
         el.onmousedown = function (e) {
           e.preventDefault();
-          srcInput.value = el.getAttribute('data-val');
+          const chosen = el.getAttribute('data-val');
+          srcInput.value = chosen;
           srcDd.classList.add('hidden');
+          syncSourcePrefixToSummary(chosen);
           updateFormHintsAndTotals();
         };
       });
     };
     srcInput.addEventListener('focus', function () { showSourceDd(srcInput.value); });
     srcInput.addEventListener('input', function () { showSourceDd(srcInput.value); updateFormHintsAndTotals(); });
-    srcInput.addEventListener('blur', function () { setTimeout(function () { srcDd.classList.add('hidden'); updateFormHintsAndTotals(); }, 150); });
+    srcInput.addEventListener('change', function () { syncSourcePrefixToSummary(srcInput.value); updateFormHintsAndTotals(); });
+    srcInput.addEventListener('blur', function () { setTimeout(function () { srcDd.classList.add('hidden'); syncSourcePrefixToSummary(srcInput.value); updateFormHintsAndTotals(); }, 150); });
     document.getElementById('toggleSourceListBtn').onclick = function () {
       if (srcDd.classList.contains('hidden')) { showSourceDd(''); srcInput.focus(); }
       else srcDd.classList.add('hidden');
@@ -5544,8 +5633,8 @@
 
   async function handleAddSubSubmit(ev) {
     ev.preventDefault();
-    if (!isReviewer() && !isTrialUser()) {
-      showToast('僅管理員與審核者可操作加減簽／支出收回！', 'error');
+    if (!isReviewer() && !isProjectController() && !isTrialUser()) {
+      showToast('僅管理員、審核者或計畫預控可操作加減簽／支出收回！', 'error');
       return;
     }
     const mode = state.addSubMode || 'SINGLE';
