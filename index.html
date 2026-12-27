@@ -365,10 +365,11 @@
     <!-- 體驗帳號（沙盒試用模式）安全提示橫幅 -->
     <div id="trialModeBanner" class="hidden bg-amber-50 border-b border-amber-300 py-2.5 px-4 text-xs sm:text-sm text-amber-950">
       <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-        <div>
+        <div id="trialModeBannerText">
           <span class="font-bold">🧪 體驗帳號（沙盒試用模式）</span>：您可完整試用新增簽付單（含多受款人自動配號）、修改、刪除、批示審核與 A4 動支單列印；<strong class="text-red-700">所有操作皆僅於本機瀏覽器模擬，絕不會寫入 Google 試算表</strong>。
         </div>
-        <span class="text-[11px] px-2 py-0.5 rounded bg-amber-200/80 text-amber-900 font-semibold">點擊「重新同步」或重新整理即還原資料</span>
+        <button type="button" id="trialSwitch116Btn" class="hidden text-xs px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold">🚀 切換至 116 年度正式作業</button>
+        <span id="trialModeRestoreHint" class="text-[11px] px-2 py-0.5 rounded bg-amber-200/80 text-amber-900 font-semibold">點擊「重新同步」或重新整理即還原資料</span>
       </div>
     </div>
 
@@ -415,6 +416,43 @@
             <div class="text-2xl font-bold text-amber-700 mt-1"><span id="kpiPendingCount">0</span> 張</div>
             <div class="mt-2 text-xs text-amber-800">
               待審核總額：<strong id="kpiPendingAmount">$0</strong>（審核押日後計入各月實支）
+            </div>
+          </div>
+        </div>
+
+        <!-- 經常門 vs 資本門 獨立總計（不可相互流用） -->
+        <div id="doorSummaryBar" class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div class="bg-sky-50/60 rounded-xl p-4 shadow-sm border-2 border-sky-200">
+            <div class="flex items-center justify-between mb-1">
+              <div class="text-xs font-bold text-sky-900 flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded bg-sky-600 text-white text-[11px]">經常門</span>
+                <span>組內經常門合計（<span id="kpiCurrentCount">0</span> 項）</span>
+              </div>
+              <span class="text-[11px] text-sky-700 font-semibold">不可流用至資本門</span>
+            </div>
+            <div class="text-xl font-bold text-sky-900 mt-1" id="kpiCurrentBalance">$0</div>
+            <div class="mt-2 text-xs text-sky-800 grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <span>預控：<strong id="kpiCurrentReserved">$0</strong></span>
+              <span>尚可分配：<strong id="kpiCurrentAllocatable">$0</strong></span>
+              <span>累計實支：<strong id="kpiCurrentSpent">$0</strong></span>
+              <span>原預算：<strong id="kpiCurrentBudget">$0</strong></span>
+            </div>
+          </div>
+
+          <div class="bg-purple-50/60 rounded-xl p-4 shadow-sm border-2 border-purple-200">
+            <div class="flex items-center justify-between mb-1">
+              <div class="text-xs font-bold text-purple-900 flex items-center gap-1.5">
+                <span class="px-2 py-0.5 rounded bg-purple-700 text-white text-[11px]">資本門</span>
+                <span>組內資本門合計（<span id="kpiCapitalCount">0</span> 項）</span>
+              </div>
+              <span class="text-[11px] text-purple-700 font-semibold">⛔ 不可與經常門流用</span>
+            </div>
+            <div class="text-xl font-bold text-purple-900 mt-1" id="kpiCapitalBalance">$0</div>
+            <div class="mt-2 text-xs text-purple-800 grid grid-cols-2 sm:grid-cols-4 gap-2">
+              <span>預控：<strong id="kpiCapitalReserved">$0</strong></span>
+              <span>尚可分配：<strong id="kpiCapitalAllocatable">$0</strong></span>
+              <span>累計實支：<strong id="kpiCapitalSpent">$0</strong></span>
+              <span>原預算：<strong id="kpiCapitalBudget">$0</strong></span>
             </div>
           </div>
         </div>
@@ -476,12 +514,19 @@
           <!-- 子視圖 B：組內總經費科目一覽 -->
           <div id="dash-internal" class="dash-subpanel hidden p-4 sm:p-5">
             <div class="mb-3 flex flex-wrap justify-between items-center gap-2">
-              <div class="relative w-full max-w-md" id="internalSearchWrap">
-                <input type="text" id="internalFilterKeyword" class="form-input pr-8" placeholder="輸入簽證號（如 135）或關鍵字，可下拉選取展開計畫..." autocomplete="off" />
-                <button type="button" id="toggleInternalSubjDdBtn" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600">▼</button>
-                <div id="internalSubjectDropdown" class="combo-dropdown hidden"></div>
+              <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                <div class="flex items-center gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
+                  <button type="button" class="internal-door-btn px-2.5 py-1 rounded-md text-xs font-bold bg-slate-800 text-white" data-door="ALL">全部 (<span id="doorBtnAllCount">0</span>)</button>
+                  <button type="button" class="internal-door-btn px-2.5 py-1 rounded-md text-xs font-bold text-sky-800 hover:bg-sky-100" data-door="經常門">📘 經常門 (<span id="doorBtnCurCount">0</span>)</button>
+                  <button type="button" class="internal-door-btn px-2.5 py-1 rounded-md text-xs font-bold text-purple-800 hover:bg-purple-100" data-door="資本門">📙 資本門 (<span id="doorBtnCapCount">0</span>)</button>
+                </div>
+                <div class="relative w-full sm:w-80" id="internalSearchWrap">
+                  <input type="text" id="internalFilterKeyword" class="form-input pr-8" placeholder="輸入簽證號（如 135）或關鍵字，可下拉選取展開計畫..." autocomplete="off" />
+                  <button type="button" id="toggleInternalSubjDdBtn" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600">▼</button>
+                  <div id="internalSubjectDropdown" class="combo-dropdown hidden"></div>
+                </div>
               </div>
-              <span class="text-xs text-slate-500">※「目前餘額」於建立簽付單時即刻扣減；點擊任一科目可展開每月實支與使用計畫</span>
+              <span class="text-xs text-slate-500">※ 經常門與資本門獨立小計、不可相互流用；點擊任一科目可展開每月實支與使用計畫</span>
             </div>
             <div class="overflow-x-auto">
               <table class="min-w-full text-sm border-collapse">

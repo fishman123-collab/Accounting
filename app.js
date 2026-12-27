@@ -226,12 +226,33 @@
     }, type === 'error' ? 7000 : 4200);
   }
 
+  function getEffectiveRole() {
+    if (state.activeContext && state.activeContext.effectiveRole) {
+      return state.activeContext.effectiveRole;
+    }
+    if (!state.user) return '體驗帳號';
+    const baseRole = String(state.user.role || '體驗帳號').trim();
+    if (baseRole === '管理員' || baseRole === '體驗帳號') return baseRole;
+    const yrNum = parseInt(String(state.activeYear || '').replace(/\D/g, ''), 10);
+    const userDept = String(state.user.defaultDept || '').trim();
+    if (!isNaN(yrNum) && yrNum <= 115 && userDept && userDept !== '推廣組') {
+      return '體驗帳號';
+    }
+    return baseRole;
+  }
+
+  function isYearTrialLocked() {
+    if (!state.user) return false;
+    return getEffectiveRole() === '體驗帳號' && state.user.role !== '體驗帳號';
+  }
+
   function isReviewer() {
-    return Boolean(state.user && (state.user.role === '審核者' || state.user.role === '管理員'));
+    const r = getEffectiveRole();
+    return r === '審核者' || r === '管理員';
   }
 
   function isTrialUser() {
-    return Boolean(state.user && state.user.role === '體驗帳號');
+    return getEffectiveRole() === '體驗帳號';
   }
 
   // =========================================================================
@@ -493,20 +514,49 @@
     if (!state.user) return;
     document.getElementById('userNameBadge').textContent = state.user.username || state.user.email;
     const roleEl = document.getElementById('userRoleBadge');
+    const effRole = getEffectiveRole();
     const trialMode = isTrialUser();
-    roleEl.textContent = trialMode ? '🧪 體驗帳號（僅模擬）' : (state.user.role || '一般同仁');
+    const yrLocked = isYearTrialLocked();
+    roleEl.textContent = yrLocked
+      ? '🧪 115體驗帳號（切116正式）'
+      : (trialMode ? '🧪 體驗帳號（僅模擬）' : effRole);
     if (trialMode) {
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800 border border-amber-300';
-    } else if (state.user.role === '管理員') {
+    } else if (effRole === '管理員') {
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-purple-100 text-purple-800';
-    } else if (state.user.role === '審核者') {
+    } else if (effRole === '審核者') {
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-emerald-100 text-emerald-800';
     } else {
       roleEl.className = 'ml-1 px-2 py-0.5 rounded-full text-xs font-semibold bg-blue-100 text-blue-800';
     }
 
     const trialBanner = document.getElementById('trialModeBanner');
+    const trialBannerText = document.getElementById('trialModeBannerText');
+    const switch116Btn = document.getElementById('trialSwitch116Btn');
+    const restoreHint = document.getElementById('trialModeRestoreHint');
     if (trialBanner) trialBanner.classList.toggle('hidden', !trialMode);
+    if (trialBannerText) {
+      if (yrLocked) {
+        trialBannerText.innerHTML =
+          '<span class="font-bold">🧪 115 年度體驗模式</span>：115 年度僅開放「推廣組」正式寫入，其他組別於 115 年度為體驗帳號（可模擬操作、不寫入試算表）。若要以「<strong>' +
+          esc(state.user.role || '一般同仁') + '</strong>」正式權限作業，請切換至 <strong>116 年度</strong>。';
+      } else {
+        trialBannerText.innerHTML =
+          '<span class="font-bold">🧪 體驗帳號（沙盒試用模式）</span>：您可完整試用新增簽付單（含多受款人自動配號）、修改、刪除、批示審核與 A4 動支單列印；<strong class="text-red-700">所有操作皆僅於本機瀏覽器模擬，絕不會寫入 Google 試算表</strong>。';
+      }
+    }
+    if (switch116Btn) {
+      const has116 = (state.databases || []).some(function (d) { return d.year === '116'; });
+      switch116Btn.classList.toggle('hidden', !(yrLocked && has116));
+      switch116Btn.onclick = function () {
+        const ySel = document.getElementById('contextYearSelect');
+        if (ySel) {
+          ySel.value = '116';
+          ySel.dispatchEvent(new Event('change'));
+        }
+      };
+    }
+    if (restoreHint) restoreHint.classList.toggle('hidden', yrLocked);
 
     const avatar = document.getElementById('userAvatar');
     if (state.user.picture) {
@@ -730,6 +780,7 @@
       state.activeDept = data.context.dept;
     }
     renderContextSelectors();
+    renderUserHeader();
 
     if (isTrialUser() && state.budgetOverview && !state.trialBaseline) {
       captureTrialBaseline();
@@ -969,6 +1020,8 @@
         bo.internalTotals.balance += intBalDelta;
         bo.internalTotals.allocatable += intBalDelta;
       }
+      // 同步重算經常門／資本門獨立合計
+      bo.internalTotalsByDoor = computeDoorTotalsFromList(bo.internalSubjects || []);
       let newSubBalTotal = 0;
       (bo.subsidyGroups || []).forEach(function (g) {
         let gBalDelta = 0, gSpendDelta = 0;
@@ -1111,6 +1164,27 @@
   // --- 分頁 1：📊 總經費與各專案經費總覽渲染 ---
   // =========================================================================
 
+  function computeDoorTotalsFromList(subjects) {
+    const empty = function () {
+      return { count: 0, reserved: 0, balance: 0, allocatable: 0, annualBudget: 0, totalSpent: 0, added: 0, reduced: 0, recovered: 0, netAdjusted: 0 };
+    };
+    const out = { current: empty(), capital: empty() };
+    (subjects || []).forEach(function (s) {
+      const b = s.budgetDoor === '資本門' ? out.capital : out.current;
+      b.count += 1;
+      b.reserved += Number(s.reserved) || 0;
+      b.balance += Number(s.balance) || 0;
+      b.allocatable += Number(s.allocatable) || 0;
+      b.annualBudget += Number(s.annualBudget) || 0;
+      b.totalSpent += Number(s.totalSpent) || 0;
+      b.added += Number(s.added) || 0;
+      b.reduced += Number(s.reduced) || 0;
+      b.recovered += Number(s.recovered) || 0;
+      b.netAdjusted += Number(s.netAdjusted) || 0;
+    });
+    return out;
+  }
+
   function renderDashboard() {
     const bo = state.budgetOverview;
     if (!bo) return;
@@ -1125,6 +1199,35 @@
     document.getElementById('kpiMainSpent').textContent = 'NT$ ' + fmtMoney(it.totalSpent);
     document.getElementById('kpiMainAnnualBudget').textContent = '$' + fmtMoney(it.annualBudget);
     document.getElementById('kpiMainNetAdj').textContent = '$' + fmtMoney(it.netAdjusted);
+
+    // 經常門 vs 資本門獨立總計卡片
+    const byDoor = bo.internalTotalsByDoor || computeDoorTotalsFromList(bo.internalSubjects || []);
+    const cur = byDoor.current || { count: 0, reserved: 0, balance: 0, allocatable: 0, annualBudget: 0, totalSpent: 0 };
+    const cap = byDoor.capital || { count: 0, reserved: 0, balance: 0, allocatable: 0, annualBudget: 0, totalSpent: 0 };
+    const setTxt = function (id, txt) { const el = document.getElementById(id); if (el) el.textContent = txt; };
+    setTxt('kpiCurrentCount', cur.count);
+    setTxt('kpiCurrentBalance', 'NT$ ' + fmtMoney(cur.balance));
+    setTxt('kpiCurrentReserved', '$' + fmtMoney(cur.reserved));
+    setTxt('kpiCurrentAllocatable', '$' + fmtMoney(cur.allocatable));
+    setTxt('kpiCurrentSpent', '$' + fmtMoney(cur.totalSpent));
+    setTxt('kpiCurrentBudget', '$' + fmtMoney(cur.annualBudget));
+
+    setTxt('kpiCapitalCount', cap.count);
+    setTxt('kpiCapitalBalance', 'NT$ ' + fmtMoney(cap.balance));
+    setTxt('kpiCapitalReserved', '$' + fmtMoney(cap.reserved));
+    setTxt('kpiCapitalAllocatable', '$' + fmtMoney(cap.allocatable));
+    setTxt('kpiCapitalSpent', '$' + fmtMoney(cap.totalSpent));
+    setTxt('kpiCapitalBudget', '$' + fmtMoney(cap.annualBudget));
+
+    setTxt('doorBtnAllCount', (cur.count || 0) + (cap.count || 0));
+    setTxt('doorBtnCurCount', cur.count || 0);
+    setTxt('doorBtnCapCount', cap.count || 0);
+
+    // 更新組內總經費子分頁標籤項目數
+    const intTabBtn = document.querySelector('.dash-subtab[data-subtab="internal"]');
+    if (intTabBtn) {
+      intTabBtn.textContent = '🏛️ 組內總經費科目 (' + ((bo.internalSubjects || []).length) + '項)';
+    }
 
     document.getElementById('kpiSubsidyBalance').textContent = 'NT$ ' + fmtMoney(bo.subsidyBalanceTotal);
     document.getElementById('kpiSubsidyGroupCount').textContent = (bo.subsidyGroups || []).length;
@@ -1634,15 +1737,23 @@
     openModal('addSubsidyModal');
   }
 
+  function doorBadgeHtml(budgetDoor) {
+    return budgetDoor === '資本門'
+      ? '<span class="inline-block px-1.5 py-0.5 rounded bg-purple-100 text-purple-800 border border-purple-200 text-[10px] font-bold mr-1">資本門</span>'
+      : '<span class="inline-block px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-bold mr-1">經常門</span>';
+  }
+
   function renderInternalSubjectsTable() {
     const bo = state.budgetOverview;
     const tbody = document.getElementById('internalSubjectsTbody');
     if (!bo || !tbody) return;
     const kw = normText(document.getElementById('internalFilterKeyword').value);
+    const doorFilter = state.internalDoorFilter || 'ALL';
 
     const items = (bo.internalSubjects || []).filter(function (s) {
+      if (doorFilter !== 'ALL' && (s.budgetDoor || '經常門') !== doorFilter) return false;
       if (!kw) return true;
-      return normText(s.doorCategory + ' ' + s.voucherBaseCode + ' ' + s.code3 + ' ' + s.subjectName).indexOf(kw) !== -1;
+      return normText((s.budgetDoor || '') + ' ' + s.doorCategory + ' ' + s.voucherBaseCode + ' ' + s.code3 + ' ' + s.subjectName).indexOf(kw) !== -1;
     });
 
     if (items.length === 0) {
@@ -1650,53 +1761,97 @@
       return;
     }
 
+    const currentItems = items.filter(function (s) { return s.budgetDoor !== '資本門'; });
+    const capitalItems = items.filter(function (s) { return s.budgetDoor === '資本門'; });
     const rowsHtml = [];
-    items.forEach(function (s) {
-      const isExp = Boolean(state.expandedSubjectCodes[s.voucherBaseCode]);
-      const balClass = s.balance < 0 ? 'text-red-600 font-bold' : 'text-emerald-700 font-bold';
-      const allocClass = s.allocatable < 0 ? 'text-red-600 font-bold' : 'text-slate-700';
 
+    const appendSection = function (sectionItems, doorLabel, headerCls, subtotalCls, subtotalText) {
+      if (sectionItems.length === 0) return;
       rowsHtml.push(
-        '<tr class="hover:bg-slate-50 cursor-pointer toggle-subj-row" data-code="' + esc(s.voucherBaseCode) + '">' +
-          '<td class="py-2.5 px-3 text-slate-600">' + esc(s.doorCategory) + '</td>' +
-          '<td class="py-2.5 px-3 font-mono font-semibold text-blue-800">' + esc(s.voucherBaseCode) + '</td>' +
-          '<td class="py-2.5 px-3 font-semibold text-slate-800">' + esc(s.subjectName) + ' <span class="text-xs text-slate-400 ml-1">' + (isExp ? '▲' : '▼明細/計畫') + '</span></td>' +
-          '<td class="py-2.5 px-3 text-right font-mono">$' + fmtMoney(s.reserved) + '</td>' +
-          '<td class="py-2.5 px-3 text-right font-mono ' + balClass + '">$' + fmtMoney(s.balance) + '</td>' +
-          '<td class="py-2.5 px-3 text-right font-mono ' + allocClass + '">$' + fmtMoney(s.allocatable) + '</td>' +
-          '<td class="py-2.5 px-3 text-right font-mono text-slate-600">$' + fmtMoney(s.totalSpent) + '</td>' +
-          '<td class="py-2.5 px-3 text-center">' +
-            '<button type="button" class="quick-new-from-proj px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold" data-proj="" data-code="' + esc(s.voucherBaseCode) + '">＋新增簽付</button>' +
-          '</td>' +
+        '<tr class="' + headerCls + '">' +
+          '<td colspan="8" class="py-2 px-3 text-xs font-bold">' + doorLabel + '（' + sectionItems.length + ' 項）</td>' +
         '</tr>'
       );
+      let sRes = 0, sBal = 0, sAlloc = 0, sSpent = 0;
+      sectionItems.forEach(function (s) {
+        sRes += Number(s.reserved) || 0;
+        sBal += Number(s.balance) || 0;
+        sAlloc += Number(s.allocatable) || 0;
+        sSpent += Number(s.totalSpent) || 0;
 
-      if (isExp) {
-        const mCells = (s.monthly || []).map(function (m) {
-          return '<div class="p-2 rounded bg-white border border-slate-200 text-center">' +
-            '<div class="text-[11px] font-bold text-slate-500">' + m.month + '月</div>' +
-            '<div class="text-[11px] text-slate-400">分配 $' + fmtMoney(m.allocated) + '</div>' +
-            '<div class="text-xs font-mono font-semibold text-blue-800">實支 $' + fmtMoney(m.spent) + '</div>' +
-          '</div>';
-        }).join('');
+        const isExp = Boolean(state.expandedSubjectCodes[s.voucherBaseCode]);
+        const balClass = s.balance < 0 ? 'text-red-600 font-bold' : 'text-emerald-700 font-bold';
+        const allocClass = s.allocatable < 0 ? 'text-red-600 font-bold' : 'text-slate-700';
 
         rowsHtml.push(
-          '<tr class="bg-slate-50">' +
-            '<td colspan="8" class="p-3.5">' +
-              '<div class="text-xs text-slate-600 mb-2 flex flex-wrap gap-4">' +
-                '<span>原總預算：<strong>$' + fmtMoney(s.annualBudget) + '</strong></span>' +
-                '<span>加簽：<strong class="text-emerald-700">+$' + fmtMoney(s.added) + '</strong></span>' +
-                '<span>減簽：<strong class="text-amber-700">-$' + fmtMoney(s.reduced) + '</strong></span>' +
-                '<span>支出收回：<strong>+$' + fmtMoney(s.recovered) + '</strong></span>' +
-                '<span>加減淨額：<strong>$' + fmtMoney(s.netAdjusted) + '</strong></span>' +
-              '</div>' +
-              '<div class="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-12 gap-2">' + mCells + '</div>' +
-              renderSubjectProjectsBlockHtml(s.code3) +
+          '<tr class="hover:bg-slate-50 cursor-pointer toggle-subj-row" data-code="' + esc(s.voucherBaseCode) + '">' +
+            '<td class="py-2.5 px-3 text-slate-600 whitespace-nowrap">' + doorBadgeHtml(s.budgetDoor) + '<span class="text-xs">' + esc(s.doorCategory) + '</span></td>' +
+            '<td class="py-2.5 px-3 font-mono font-semibold text-blue-800 whitespace-nowrap">' + esc(s.voucherBaseCode) + '</td>' +
+            '<td class="py-2.5 px-3 font-semibold text-slate-800">' + esc(s.subjectName) + ' <span class="text-xs text-slate-400 ml-1">' + (isExp ? '▲' : '▼明細/計畫') + '</span></td>' +
+            '<td class="py-2.5 px-3 text-right font-mono">$' + fmtMoney(s.reserved) + '</td>' +
+            '<td class="py-2.5 px-3 text-right font-mono ' + balClass + '">$' + fmtMoney(s.balance) + '</td>' +
+            '<td class="py-2.5 px-3 text-right font-mono ' + allocClass + '">$' + fmtMoney(s.allocatable) + '</td>' +
+            '<td class="py-2.5 px-3 text-right font-mono text-slate-600">$' + fmtMoney(s.totalSpent) + '</td>' +
+            '<td class="py-2.5 px-3 text-center">' +
+              '<button type="button" class="quick-new-from-proj px-2.5 py-1 rounded bg-blue-50 hover:bg-blue-100 text-blue-700 text-xs font-semibold" data-proj="" data-code="' + esc(s.voucherBaseCode) + '">＋新增簽付</button>' +
             '</td>' +
           '</tr>'
         );
-      }
-    });
+
+        if (isExp) {
+          const mCells = (s.monthly || []).map(function (m) {
+            return '<div class="p-2 rounded bg-white border border-slate-200 text-center">' +
+              '<div class="text-[11px] font-bold text-slate-500">' + m.month + '月</div>' +
+              '<div class="text-[11px] text-slate-400">分配 $' + fmtMoney(m.allocated) + '</div>' +
+              '<div class="text-xs font-mono font-semibold text-blue-800">實支 $' + fmtMoney(m.spent) + '</div>' +
+            '</div>';
+          }).join('');
+
+          rowsHtml.push(
+            '<tr class="bg-slate-50">' +
+              '<td colspan="8" class="p-3.5">' +
+                '<div class="text-xs text-slate-600 mb-2 flex flex-wrap gap-4">' +
+                  '<span>門別：<strong>' + esc(s.budgetDoor || '經常門') + '</strong></span>' +
+                  '<span>原總預算：<strong>$' + fmtMoney(s.annualBudget) + '</strong></span>' +
+                  '<span>加簽：<strong class="text-emerald-700">+$' + fmtMoney(s.added) + '</strong></span>' +
+                  '<span>減簽：<strong class="text-amber-700">-$' + fmtMoney(s.reduced) + '</strong></span>' +
+                  '<span>支出收回：<strong>+$' + fmtMoney(s.recovered) + '</strong></span>' +
+                  '<span>加減淨額：<strong>$' + fmtMoney(s.netAdjusted) + '</strong></span>' +
+                '</div>' +
+                '<div class="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-12 gap-2">' + mCells + '</div>' +
+                renderSubjectProjectsBlockHtml(s.code3) +
+              '</td>' +
+            '</tr>'
+          );
+        }
+      });
+
+      rowsHtml.push(
+        '<tr class="' + subtotalCls + '">' +
+          '<td colspan="3" class="py-2 px-3 text-right text-xs font-bold">' + subtotalText + '</td>' +
+          '<td class="py-2 px-3 text-right font-mono font-bold">$' + fmtMoney(sRes) + '</td>' +
+          '<td class="py-2 px-3 text-right font-mono font-bold">$' + fmtMoney(sBal) + '</td>' +
+          '<td class="py-2 px-3 text-right font-mono font-bold">$' + fmtMoney(sAlloc) + '</td>' +
+          '<td class="py-2 px-3 text-right font-mono font-bold">$' + fmtMoney(sSpent) + '</td>' +
+          '<td></td>' +
+        '</tr>'
+      );
+    };
+
+    appendSection(
+      currentItems,
+      '📘 經常門科目區（不可流用至資本門）',
+      'bg-sky-100/80 text-sky-900 border-t-2 border-sky-300',
+      'bg-sky-50 text-sky-900 border-b-2 border-sky-200',
+      '📘 經常門小計'
+    );
+    appendSection(
+      capitalItems,
+      '📙 資本門科目區（⛔ 不可與經常門相互流用）',
+      'bg-purple-100/80 text-purple-900 border-t-2 border-purple-300',
+      'bg-purple-50 text-purple-900 border-b-2 border-purple-200',
+      '📙 資本門小計'
+    );
 
     tbody.innerHTML = rowsHtml.join('');
   }
@@ -1728,7 +1883,7 @@
         const allocCls = it.allocatable < 0 ? 'text-red-600 font-semibold' : 'text-slate-700';
         const canPick = /^\d+-\d+-\d{7}$/.test(it.voucherBaseCode);
         const mainRow = '<tr class="border-b border-slate-100 hover:bg-slate-50 cursor-pointer toggle-subsidy-subj-row" data-code="' + esc(it.voucherBaseCode) + '">' +
-          '<td class="py-2 px-3 font-mono text-xs font-semibold text-blue-800">' + esc(it.voucherBaseCode) + '</td>' +
+          '<td class="py-2 px-3 font-mono text-xs font-semibold text-blue-800 whitespace-nowrap">' + doorBadgeHtml(it.budgetDoor) + esc(it.voucherBaseCode) + '</td>' +
           '<td class="py-2 px-3 text-xs sm:text-sm text-slate-800">' + esc(it.subjectName || g.groupName) + ' <span class="text-xs text-slate-400 ml-1">' + (isExp ? '▲' : '▼明細/計畫') + '</span></td>' +
           '<td class="py-2 px-3 text-right font-mono text-xs sm:text-sm">$' + fmtMoney(it.reserved) + '</td>' +
           '<td class="py-2 px-3 text-right font-mono text-xs sm:text-sm ' + balCls + '">$' + fmtMoney(it.balance) + '</td>' +
@@ -1756,7 +1911,11 @@
             '<div class="font-bold text-slate-800">' + esc(g.groupName) +
               (g.statedBudget > 0 ? '<span class="ml-2 text-xs font-normal text-slate-600">（核定總預算：$' + fmtMoney(g.statedBudget) + '）</span>' : '') +
             '</div>' +
-            '<div class="flex gap-4 text-xs">' +
+            '<div class="flex flex-wrap gap-3 text-xs">' +
+              (g.totalsByDoor && g.totalsByDoor.current.count > 0 && g.totalsByDoor.capital.count > 0
+                ? '<span class="text-sky-800">經常門餘額：<strong>$' + fmtMoney(g.totalsByDoor.current.balance) + '</strong></span>' +
+                  '<span class="text-purple-800">資本門餘額：<strong>$' + fmtMoney(g.totalsByDoor.capital.balance) + '</strong></span>'
+                : '') +
               '<span>預控合計：<strong>$' + fmtMoney(g.totals.reserved) + '</strong></span>' +
               '<span>目前總餘額：<strong class="' + (g.totals.balance < 0 ? 'text-red-600' : 'text-indigo-700') + '">$' + fmtMoney(g.totals.balance) + '</strong></span>' +
             '</div>' +
@@ -4299,6 +4458,22 @@
     document.getElementById('projFilterOwner').onchange = renderProjectsOverview;
     document.getElementById('projFilterKeyword').oninput = renderProjectsOverview;
     document.getElementById('internalFilterKeyword').oninput = renderInternalSubjectsTable;
+    document.querySelectorAll('.internal-door-btn').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        state.internalDoorFilter = btn.dataset.door || 'ALL';
+        document.querySelectorAll('.internal-door-btn').forEach(function (b) {
+          const active = (b.dataset.door || 'ALL') === state.internalDoorFilter;
+          if (b.dataset.door === 'ALL') {
+            b.className = 'internal-door-btn px-2.5 py-1 rounded-md text-xs font-bold ' + (active ? 'bg-slate-800 text-white' : 'text-slate-700 hover:bg-slate-200');
+          } else if (b.dataset.door === '經常門') {
+            b.className = 'internal-door-btn px-2.5 py-1 rounded-md text-xs font-bold ' + (active ? 'bg-sky-600 text-white' : 'text-sky-800 hover:bg-sky-100');
+          } else {
+            b.className = 'internal-door-btn px-2.5 py-1 rounded-md text-xs font-bold ' + (active ? 'bg-purple-700 text-white' : 'text-purple-800 hover:bg-purple-100');
+          }
+        });
+        renderInternalSubjectsTable();
+      });
+    });
     const subKwEl = document.getElementById('subsidyFilterKeyword');
     if (subKwEl) subKwEl.oninput = renderSubsidyGroups;
 
