@@ -2709,6 +2709,7 @@
         state.activeTempTargetCardId = card.id;
         renderTempPayeesModal();
         openModal('tempPayeesModal');
+        refreshTempPayeesFromCloud();
       };
     }
     const saveTempBtn = card.querySelector('.py-save-temp-btn');
@@ -5275,6 +5276,7 @@
         state.activeTempTargetCardId = '';
         renderTempPayeesModal();
         openModal('tempPayeesModal');
+        refreshTempPayeesFromCloud();
       };
     }
     const tempSearchInp = document.getElementById('tempPayeeSearchInput');
@@ -5407,6 +5409,16 @@
     } finally {
       setActionOverlay(false);
     }
+  }
+
+  async function refreshTempPayeesFromCloud() {
+    try {
+      const res = await callGasApi('getTempPayees', {});
+      if (res && res.success && Array.isArray(res.tempPayees)) {
+        state.tempPayees = res.tempPayees;
+        renderTempPayeesModal();
+      }
+    } catch (e) {}
   }
 
   function renderTempPayeesModal() {
