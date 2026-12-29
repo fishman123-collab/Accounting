@@ -3024,8 +3024,9 @@
       const payeeEmail = c.querySelector('.py-email').value.trim();
       const address = c.querySelector('.py-address').value.trim();
       const bankBranch = c.querySelector('.py-bank').value.trim();
+      const isProcuringMethod = method === '請購中';
       // 帳號戶名必定與受款人名稱相同
-      const accountName = (hasProfile === POST_OFFICE_PAYEE && !payeeName.endsWith('代墊'))
+      const accountName = (hasProfile === POST_OFFICE_PAYEE && payeeName && !payeeName.endsWith('代墊'))
         ? (payeeName + '代墊')
         : payeeName;
       const accountNo = c.querySelector('.py-accno').value.replace(/[\s\-]/g, '').trim();
@@ -3040,7 +3041,7 @@
         ? String((c.querySelector('.py-noteother') && c.querySelector('.py-noteother').value) || '').trim()
         : '';
 
-      if (!payeeName) {
+      if (!payeeName && !isProcuringMethod) {
         showToast(idxLabel + '：請填寫「受款人名稱 / OOO代墊」。', 'error');
         c.querySelector('.py-name').focus();
         return;
@@ -3050,11 +3051,11 @@
         c.querySelector('.py-amount').focus();
         return;
       }
-      if (hasProfile === POST_OFFICE_PAYEE && !payeeName.endsWith('代墊')) {
+      if (hasProfile === POST_OFFICE_PAYEE && payeeName && !payeeName.endsWith('代墊')) {
         payeeName += '代墊';
         c.querySelector('.py-name').value = payeeName;
       }
-      if (hasProfile === '否') {
+      if (hasProfile === '否' && !isProcuringMethod) {
         if (!bankBranch) {
           showToast(idxLabel + '（未建檔受款人）：請選擇「銀行(分行)」。', 'error');
           c.querySelector('.py-bank').focus();
