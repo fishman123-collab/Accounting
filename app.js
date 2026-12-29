@@ -2070,8 +2070,8 @@
 
   function loadVoucherIntoEditForm(voucher) {
     if (!voucher) return;
-    if (voucher.isApproved) {
-      showToast('此筆簽付單已完成審核（已押送出動支單日期），系統已鎖定唯讀不可修改！', 'error');
+    if (voucher.isApproved && !canEditVoucher(voucher)) {
+      showToast('此筆簽付單已完成審核（已押送出動支單日期），僅「管理員／審核者」或該科目之「計畫預控」可更正！', 'error');
       return;
     }
 
@@ -3787,7 +3787,12 @@
 
     const footer = document.getElementById('detailModalFooter');
     const leftBtns = voucher.isApproved
-      ? '<span class="text-xs text-slate-500 font-semibold">🔒 此案件已審核完畢，僅供檢視與列印</span>'
+      ? (canEditVoucher(voucher)
+          ? '<div class="flex items-center gap-2">' +
+              '<button type="button" id="modalEditBtn" class="px-3.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold">🔧 更正此單</button>' +
+              '<span class="text-xs text-slate-500 font-semibold hidden sm:inline">保留原送出日期</span>' +
+            '</div>'
+          : '<span class="text-xs text-slate-500 font-semibold">🔒 此案件已審核完畢，僅供檢視與列印</span>')
       : '<div class="flex gap-2">' +
           '<button type="button" id="modalEditBtn" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold">✏️ 修改此單</button>' +
           '<button type="button" id="modalDeleteBtn" class="px-3.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold">🗑️ 刪除</button>' +
@@ -3800,11 +3805,14 @@
         '<button type="button" id="modalPrintBtn" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm">🖨️ 動支單預覽 / 列印</button>' +
       '</div>';
 
-    if (!voucher.isApproved) {
-      document.getElementById('modalEditBtn').onclick = function () {
+    const modalEditBtnEl = document.getElementById('modalEditBtn');
+    if (modalEditBtnEl) {
+      modalEditBtnEl.onclick = function () {
         closeModal('detailModal');
         loadVoucherIntoEditForm(voucher);
       };
+    }
+    if (!voucher.isApproved) {
       document.getElementById('modalDeleteBtn').onclick = function () {
         handleDeleteVoucher(voucher);
       };
