@@ -146,6 +146,7 @@
     // UI 狀態
     activeTab: 'dashboard',
     dashSubTab: 'projects',
+    internalHideZero: false,
     expandedProjectNames: {},
     expandedSubjectCodes: {},
     formMode: 'CREATE', // 'CREATE' | 'EDIT'
@@ -1944,14 +1945,28 @@
     const doorFilter = state.internalDoorFilter || 'ALL';
     renderInternalMonthlySummary(bo.internalSubjects || [], doorFilter);
 
-    const items = (bo.internalSubjects || []).filter(function (s) {
+    const baseItems = (bo.internalSubjects || []).filter(function (s) {
       if (doorFilter !== 'ALL' && (s.budgetDoor || '經常門') !== doorFilter) return false;
       if (!kw) return true;
       return normText((s.budgetDoor || '') + ' ' + s.doorCategory + ' ' + s.voucherBaseCode + ' ' + s.code3 + ' ' + s.subjectName).indexOf(kw) !== -1;
     });
 
+    const isAllZero = function (s) {
+      return (Number(s.reserved) || 0) === 0
+        && (Number(s.balance) || 0) === 0
+        && (Number(s.allocatable) || 0) === 0;
+    };
+    const zeroCount = baseItems.filter(isAllZero).length;
+    const zeroBadge = document.getElementById('internalZeroCountBadge');
+    if (zeroBadge) zeroBadge.textContent = zeroCount;
+
+    const items = state.internalHideZero ? baseItems.filter(function (s) { return !isAllZero(s); }) : baseItems;
+
     if (items.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="8" class="py-8 text-center text-slate-400">無相符的組內經費科目</td></tr>';
+      const emptyMsg = (state.internalHideZero && baseItems.length > 0)
+        ? '目前篩選條件下所有科目皆已歸零（取消勾選「只看尚有餘額」可檢視全部）'
+        : '無相符的組內經費科目';
+      tbody.innerHTML = '<tr><td colspan="8" class="py-8 text-center text-slate-400">' + emptyMsg + '</td></tr>';
       return;
     }
 
@@ -4676,6 +4691,14 @@
     document.getElementById('projFilterOwner').onchange = renderProjectsOverview;
     document.getElementById('projFilterKeyword').oninput = renderProjectsOverview;
     document.getElementById('internalFilterKeyword').oninput = renderInternalSubjectsTable;
+    const hideZeroChk = document.getElementById('internalHideZeroChk');
+    if (hideZeroChk) {
+      hideZeroChk.checked = Boolean(state.internalHideZero);
+      hideZeroChk.addEventListener('change', function () {
+        state.internalHideZero = Boolean(hideZeroChk.checked);
+        renderInternalSubjectsTable();
+      });
+    }
     document.querySelectorAll('.internal-door-btn').forEach(function (btn) {
       btn.addEventListener('click', function () {
         state.internalDoorFilter = btn.dataset.door || 'ALL';

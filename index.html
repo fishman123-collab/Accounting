@@ -526,6 +526,10 @@
                   <button type="button" id="toggleInternalSubjDdBtn" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600">▼</button>
                   <div id="internalSubjectDropdown" class="combo-dropdown hidden"></div>
                 </div>
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 hover:bg-emerald-100/70 text-xs font-semibold text-emerald-900 cursor-pointer select-none whitespace-nowrap" title="隱藏「預控款項、目前餘額、尚可分配」三欄皆為 $0 的科目">
+                  <input type="checkbox" id="internalHideZeroChk" class="rounded border-emerald-400 text-emerald-600 focus:ring-emerald-500" />
+                  <span>只看尚有餘額（隱藏皆 $0：<span id="internalZeroCountBadge">0</span>）</span>
+                </label>
               </div>
               <span class="text-xs text-slate-500">※ 經常門與資本門獨立小計、不可相互流用；點擊任一科目可展開每月實支與使用計畫</span>
             </div>
