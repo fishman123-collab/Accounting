@@ -1791,12 +1791,158 @@
       : '<span class="inline-block px-1.5 py-0.5 rounded bg-sky-100 text-sky-800 border border-sky-200 text-[10px] font-bold mr-1">經常門</span>';
   }
 
+  function renderInternalMonthlySummary(allInternalSubjects, doorFilter) {
+    const box = document.getElementById('internalMonthlySummaryBox');
+    if (!box) return;
+    const all = Array.isArray(allInternalSubjects) ? allInternalSubjects : [];
+    if (all.length === 0) {
+      box.innerHTML = '';
+      box.classList.add('hidden');
+      return;
+    }
+
+    const curList = all.filter(function (s) { return s.budgetDoor !== '資本門'; });
+    const capList = all.filter(function (s) { return s.budgetDoor === '資本門'; });
+    const curRocYear = String(new Date().getFullYear() - 1911);
+    const activeYr = String((state.context && state.context.year) || state.activeYear || '');
+    const highlightMonth = activeYr === curRocYear ? (new Date().getMonth() + 1) : 0;
+
+    const buildDoorMonthlyTableHtml = function (list, title, theme) {
+      const alloc = new Array(12).fill(0);
+      const spent = new Array(12).fill(0);
+      list.forEach(function (s) {
+        (s.monthly || []).forEach(function (m) {
+          const idx = (Number(m.month) || 0) - 1;
+          if (idx >= 0 && idx < 12) {
+            alloc[idx] += Number(m.allocated) || 0;
+            spent[idx] += Number(m.spent) || 0;
+          }
+        });
+      });
+
+      let cumAlloc = 0;
+      let cumSpent = 0;
+      const cumDiff = new Array(12).fill(0);
+      for (let i = 0; i < 12; i++) {
+        cumAlloc += alloc[i];
+        cumSpent += spent[i];
+        cumDiff[i] = cumAlloc - cumSpent;
+      }
+      const totAlloc = cumAlloc;
+      const totSpent = cumSpent;
+      const totDiff = totAlloc - totSpent;
+
+      const thMonths = alloc.map(function (_v, i) {
+        const mNum = i + 1;
+        const isCur = mNum === highlightMonth;
+        return '<th class="py-1.5 px-2 text-right whitespace-nowrap ' + (isCur ? theme.curTh : '') + '">' +
+          mNum + '月' + (isCur ? '<span class="block text-[9px] font-bold">本月</span>' : '') +
+        '</th>';
+      }).join('');
+
+      const tdAlloc = alloc.map(function (v, i) {
+        const isCur = (i + 1) === highlightMonth;
+        return '<td class="py-1.5 px-2 text-right font-mono whitespace-nowrap ' + (isCur ? theme.curTd : '') + '">$' + fmtMoney(v) + '</td>';
+      }).join('');
+
+      const tdSpent = spent.map(function (v, i) {
+        const isCur = (i + 1) === highlightMonth;
+        return '<td class="py-1.5 px-2 text-right font-mono whitespace-nowrap text-slate-700 ' + (isCur ? theme.curTd : '') + '">$' + fmtMoney(v) + '</td>';
+      }).join('');
+
+      const tdCumDiff = cumDiff.map(function (v, i) {
+        const isCur = (i + 1) === highlightMonth;
+        const cls = v < 0 ? 'text-red-600 font-bold' : (v > 0 ? 'text-emerald-700 font-semibold' : 'text-slate-500');
+        return '<td class="py-1.5 px-2 text-right font-mono whitespace-nowrap ' + cls + ' ' + (isCur ? theme.curTd : '') + '">$' + fmtMoney(v) + '</td>';
+      }).join('');
+
+      const totDiffCls = totDiff < 0 ? 'text-red-600' : 'text-emerald-700';
+
+      return (
+        '<div class="rounded-lg border ' + theme.border + ' overflow-hidden bg-white">' +
+          '<div class="px-3 py-2 ' + theme.headerBg + ' flex flex-wrap items-center justify-between gap-2 text-xs">' +
+            '<span class="font-bold ' + theme.headerText + '">' + title + '（' + list.length + ' 項簽證號加總）</span>' +
+            '<span class="font-mono ' + theme.headerText + '">全年分配 <strong>$' + fmtMoney(totAlloc) + '</strong> ｜ 實支 <strong>$' + fmtMoney(totSpent) + '</strong> ｜ 結餘 <strong class="' + totDiffCls + '">$' + fmtMoney(totDiff) + '</strong></span>' +
+          '</div>' +
+          '<div class="overflow-x-auto">' +
+            '<table class="min-w-full text-[11px] border-collapse">' +
+              '<thead>' +
+                '<tr class="bg-slate-50 text-slate-600 border-b border-slate-200">' +
+                  '<th class="py-1.5 px-2.5 text-left whitespace-nowrap sticky left-0 bg-slate-50 z-10 border-r border-slate-200">項目</th>' +
+                  thMonths +
+                  '<th class="py-1.5 px-2.5 text-right whitespace-nowrap bg-slate-100 border-l border-slate-200 font-bold">全年合計</th>' +
+                '</tr>' +
+              '</thead>' +
+              '<tbody class="divide-y divide-slate-100">' +
+                '<tr>' +
+                  '<td class="py-1.5 px-2.5 font-semibold text-slate-700 whitespace-nowrap sticky left-0 bg-white z-10 border-r border-slate-200">當月分配數</td>' +
+                  tdAlloc +
+                  '<td class="py-1.5 px-2.5 text-right font-mono font-bold whitespace-nowrap bg-slate-50 border-l border-slate-200">$' + fmtMoney(totAlloc) + '</td>' +
+                '</tr>' +
+                '<tr>' +
+                  '<td class="py-1.5 px-2.5 font-semibold text-slate-700 whitespace-nowrap sticky left-0 bg-white z-10 border-r border-slate-200">當月實支</td>' +
+                  tdSpent +
+                  '<td class="py-1.5 px-2.5 text-right font-mono font-bold text-blue-800 whitespace-nowrap bg-slate-50 border-l border-slate-200">$' + fmtMoney(totSpent) + '</td>' +
+                '</tr>' +
+                '<tr class="bg-slate-50/50">' +
+                  '<td class="py-1.5 px-2.5 font-semibold text-slate-700 whitespace-nowrap sticky left-0 bg-slate-50 z-10 border-r border-slate-200">累計剩餘分配</td>' +
+                  tdCumDiff +
+                  '<td class="py-1.5 px-2.5 text-right font-mono font-bold ' + totDiffCls + ' whitespace-nowrap bg-slate-100 border-l border-slate-200">$' + fmtMoney(totDiff) + '</td>' +
+                '</tr>' +
+              '</tbody>' +
+            '</table>' +
+          '</div>' +
+        '</div>'
+      );
+    };
+
+    const blocks = [];
+    const showCur = (doorFilter === 'ALL' || doorFilter === '經常門') && curList.length > 0;
+    const showCap = (doorFilter === 'ALL' || doorFilter === '資本門') && capList.length > 0;
+
+    if (showCur) {
+      blocks.push(buildDoorMonthlyTableHtml(curList, '📘 經常門（全部經常門簽證號加總）', {
+        border: 'border-sky-200',
+        headerBg: 'bg-sky-50 border-b border-sky-200',
+        headerText: 'text-sky-900',
+        curTh: 'bg-sky-200/80 text-sky-950 font-bold',
+        curTd: 'bg-sky-50/70'
+      }));
+    }
+    if (showCap) {
+      blocks.push(buildDoorMonthlyTableHtml(capList, '📙 資本門（全部資本門簽證號加總）', {
+        border: 'border-purple-200',
+        headerBg: 'bg-purple-50 border-b border-purple-200',
+        headerText: 'text-purple-900',
+        curTh: 'bg-purple-200/80 text-purple-950 font-bold',
+        curTd: 'bg-purple-50/70'
+      }));
+    }
+
+    if (blocks.length === 0) {
+      box.innerHTML = '';
+      box.classList.add('hidden');
+      return;
+    }
+
+    box.classList.remove('hidden');
+    box.innerHTML =
+      '<details open class="rounded-xl border border-slate-200 bg-slate-50/70 p-3">' +
+        '<summary class="cursor-pointer select-none text-xs sm:text-sm font-bold text-slate-800 flex flex-wrap items-center justify-between gap-2">' +
+          '<span>📅 組內每月分配數與實支加總（經常門／資本門分計，不受關鍵字搜尋影響）</span>' +
+          '<span class="text-[11px] font-normal text-slate-500">點擊標題可收合／展開；累計剩餘分配＝累計分配 − 累計實支</span>' +
+        '</summary>' +
+        '<div class="mt-2.5 space-y-2.5">' + blocks.join('') + '</div>' +
+      '</details>';
+  }
+
   function renderInternalSubjectsTable() {
     const bo = state.budgetOverview;
     const tbody = document.getElementById('internalSubjectsTbody');
     if (!bo || !tbody) return;
     const kw = normText(document.getElementById('internalFilterKeyword').value);
     const doorFilter = state.internalDoorFilter || 'ALL';
+    renderInternalMonthlySummary(bo.internalSubjects || [], doorFilter);
 
     const items = (bo.internalSubjects || []).filter(function (s) {
       if (doorFilter !== 'ALL' && (s.budgetDoor || '經常門') !== doorFilter) return false;
