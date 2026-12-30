@@ -4658,6 +4658,135 @@
     });
   }
 
+  function syncSmartComboDisplay(selectEl) {
+    if (!selectEl || !selectEl._smartComboInput) return;
+    const opt = selectEl.options && selectEl.options[selectEl.selectedIndex];
+    selectEl._smartComboInput.value = (opt && opt.value) ? opt.textContent : '';
+  }
+
+  function enhanceSelectToSmartCombo(selectEl, placeholder) {
+    if (!selectEl) return null;
+    if (selectEl._smartComboEnhanced) {
+      syncSmartComboDisplay(selectEl);
+      return selectEl._smartComboWrap;
+    }
+    selectEl._smartComboEnhanced = true;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'relative w-full';
+    const inp = document.createElement('input');
+    inp.type = 'text';
+    inp.autocomplete = 'off';
+    inp.className = 'form-input pr-8 text-xs sm:text-sm';
+    inp.placeholder = placeholder || '輸入 3 碼簽證號或關鍵字搜尋...';
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.tabIndex = -1;
+    btn.className = 'absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-700 text-xs';
+    btn.textContent = '▼';
+    const dd = document.createElement('div');
+    dd.className = 'combo-dropdown hidden';
+
+    selectEl.parentNode.insertBefore(wrap, selectEl);
+    wrap.appendChild(inp);
+    wrap.appendChild(btn);
+    wrap.appendChild(dd);
+    wrap.appendChild(selectEl);
+    selectEl.classList.add('hidden');
+
+    selectEl._smartComboInput = inp;
+    selectEl._smartComboWrap = wrap;
+    let hiIdx = -1;
+    let curOpts = [];
+
+    const renderList = function (filterTxt) {
+      const q = normText(filterTxt);
+      curOpts = Array.from(selectEl.options || []).filter(function (o) {
+        if (!o.value && !q) return false;
+        if (!q) return Boolean(o.value);
+        return normText(o.value + ' ' + o.textContent).indexOf(q) !== -1;
+      });
+      hiIdx = curOpts.length > 0 ? 0 : -1;
+      if (curOpts.length === 0) {
+        dd.innerHTML = '<div class="combo-item text-slate-400 cursor-default">查無相符科目</div>';
+      } else {
+        dd.innerHTML = curOpts.map(function (o, idx) {
+          const isSel = o.value === selectEl.value;
+          return '<div class="combo-item text-xs ' + (idx === hiIdx ? 'active ' : '') + (isSel ? 'font-bold bg-blue-50' : '') + '" data-val="' + esc(o.value) + '">' + esc(o.textContent) + '</div>';
+        }).join('');
+        dd.querySelectorAll('.combo-item[data-val]').forEach(function (item) {
+          item.addEventListener('mousedown', function (e) {
+            e.preventDefault();
+            const v = item.getAttribute('data-val');
+            selectEl.value = v;
+            syncSmartComboDisplay(selectEl);
+            dd.classList.add('hidden');
+            selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+          });
+        });
+      }
+      dd.classList.remove('hidden');
+    };
+
+    const updateHi = function () {
+      const items = dd.querySelectorAll('.combo-item[data-val]');
+      items.forEach(function (el, i) {
+        el.classList.toggle('active', i === hiIdx);
+        if (i === hiIdx) el.scrollIntoView({ block: 'nearest' });
+      });
+    };
+
+    inp.addEventListener('focus', function () {
+      inp.select();
+      renderList('');
+    });
+    inp.addEventListener('input', function () {
+      renderList(inp.value);
+    });
+    inp.addEventListener('keydown', function (e) {
+      if (dd.classList.contains('hidden')) {
+        if (e.key === 'ArrowDown') { renderList(inp.value); e.preventDefault(); }
+        return;
+      }
+      if (e.key === 'ArrowDown') {
+        e.preventDefault();
+        if (curOpts.length > 0) { hiIdx = (hiIdx + 1) % curOpts.length; updateHi(); }
+      } else if (e.key === 'ArrowUp') {
+        e.preventDefault();
+        if (curOpts.length > 0) { hiIdx = (hiIdx - 1 + curOpts.length) % curOpts.length; updateHi(); }
+      } else if (e.key === 'Enter') {
+        if (hiIdx >= 0 && curOpts[hiIdx]) {
+          e.preventDefault();
+          selectEl.value = curOpts[hiIdx].value;
+          syncSmartComboDisplay(selectEl);
+          dd.classList.add('hidden');
+          selectEl.dispatchEvent(new Event('change', { bubbles: true }));
+        }
+      } else if (e.key === 'Escape') {
+        syncSmartComboDisplay(selectEl);
+        dd.classList.add('hidden');
+      }
+    });
+    inp.addEventListener('blur', function () {
+      setTimeout(function () {
+        dd.classList.add('hidden');
+        syncSmartComboDisplay(selectEl);
+      }, 140);
+    });
+    btn.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+      if (dd.classList.contains('hidden')) {
+        inp.focus();
+        renderList('');
+      } else {
+        dd.classList.add('hidden');
+      }
+    });
+
+    syncSmartComboDisplay(selectEl);
+    return wrap;
+  }
+
   function bindGlobalEvents() {
     // 頂部主分頁切換
     document.querySelectorAll('.nav-tab').forEach(function (btn) {
@@ -5729,7 +5858,9 @@
       '</div>';
     const mSel = row.querySelector('.as-b-method');
     if (mSel && (defaultMethod === '加簽' || defaultMethod === '減簽')) mSel.value = defaultMethod;
-    row.querySelector('.as-b-code3').addEventListener('change', updateAddSubBatchSummary);
+    const codeSel = row.querySelector('.as-b-code3');
+    enhanceSelectToSmartCombo(codeSel, '輸入 3 碼或關鍵字...');
+    codeSel.addEventListener('change', updateAddSubBatchSummary);
     row.querySelector('.as-b-method').addEventListener('change', updateAddSubBatchSummary);
     row.querySelector('.as-b-amt').addEventListener('input', updateAddSubBatchSummary);
     row.querySelector('.as-b-del').addEventListener('click', function () {
@@ -5854,6 +5985,8 @@
       if (prev && Array.from(sel.options).some(function (o) { return o.value === prev; })) {
         sel.value = prev;
       }
+      enhanceSelectToSmartCombo(sel, '輸入 3 碼（如 135）或關鍵字搜尋科目...');
+      syncSmartComboDisplay(sel);
     });
   }
 
@@ -5903,6 +6036,8 @@
       const prev = sel.value;
       sel.innerHTML = batchOptHtml;
       if (prev && Array.from(sel.options).some(function (o) { return o.value === prev; })) sel.value = prev;
+      enhanceSelectToSmartCombo(sel, '輸入 3 碼或關鍵字...');
+      syncSmartComboDisplay(sel);
     });
     updateAddSubBatchSummary();
     updateAddSubCodePreview();
@@ -6235,6 +6370,8 @@
       const m = getSubjectTransferMeta(a.code3);
       return '<option value="' + esc(a.code3) + '">' + esc('[' + m.budgetDoor + '/' + m.fundType + '] ' + a.code3 + ' ' + a.subjectName) + '（餘額 $' + fmtMoney(a.remaining) + ' / 匡列 $' + fmtMoney(a.allocated) + '）</option>';
     }).join('');
+    enhanceSelectToSmartCombo(fromSel, '輸入 3 碼或關鍵字搜尋轉出科目...');
+    syncSmartComboDisplay(fromSel);
 
     const toSel = document.getElementById('it_toCode3');
     const allocMap = {};
@@ -6284,6 +6421,9 @@
     } else if (fallbackCandidates.length > 0) {
       fromSel.value = fallbackCandidates[0].code3;
     }
+    enhanceSelectToSmartCombo(toSel, '輸入 3 碼或關鍵字搜尋轉入科目...');
+    syncSmartComboDisplay(fromSel);
+    syncSmartComboDisplay(toSel);
 
     document.getElementById('it_amount').value = (opts.amount && opts.amount > 0) ? String(Math.round(opts.amount)) : '';
     document.getElementById('it_reason').value = opts.reason || '';
@@ -6476,6 +6616,10 @@
   // =========================================================================
 
   window.addEventListener('DOMContentLoaded', function () {
+    document.addEventListener('wheel', function () {
+      const ae = document.activeElement;
+      if (ae && ae.tagName === 'INPUT' && ae.type === 'number') ae.blur();
+    }, { passive: true });
     loadConfig();
     bindGlobalEvents();
     tryRestoreSavedSession();
