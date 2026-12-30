@@ -873,30 +873,35 @@
                 <br/>※ 「<strong>支出收回</strong>」共用 6 碼／18 碼簽付流水號池（如 <code>130020</code>），系統自動避開與簽付資料重複配號。
               </p>
             </div>
-            <div class="inline-flex rounded-lg bg-slate-100 border border-slate-200 p-0.5">
+            <div class="inline-flex flex-wrap rounded-lg bg-slate-100 border border-slate-200 p-0.5 gap-0.5">
               <button type="button" id="addSubModeSingleBtn" class="px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-blue-600 text-white">
                 📝 單筆登錄（加／減／收回）
               </button>
               <button type="button" id="addSubModeTransferBtn" class="px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-700 hover:bg-white">
                 🔀 跨科目成對勻支（一減一加）
               </button>
+              <button type="button" id="addSubModeBatchBtn" class="px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-700 hover:bg-white">
+                📦 批次加減簽
+              </button>
             </div>
           </div>
 
           <form id="addSubForm" class="space-y-4" novalidate>
-            <!-- 共用欄位：日期、金額、計畫來源、用途、備註 -->
+            <!-- 共用欄位：日期（批次模式僅需日期） -->
             <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5">
               <div class="md:col-span-3">
                 <label for="as_date" class="form-label">日期 (A欄) <span class="text-red-500">*</span></label>
                 <input type="date" id="as_date" class="form-input" />
               </div>
-              <div class="md:col-span-3">
-                <label for="as_amount" class="form-label">金額 (C欄，新臺幣) <span class="text-red-500">*</span></label>
-                <input type="number" min="1" step="1" id="as_amount" class="form-input font-mono font-bold text-blue-800" placeholder="請輸入正整數金額" />
-              </div>
-              <div class="md:col-span-6">
-                <label for="as_source" class="form-label">計畫來源 (F欄，選填)</label>
-                <input type="text" id="as_source" class="form-input" placeholder="例如：中央撥補回填、組內科目勻支..." />
+              <div id="addSubCommonAmtSourceRow" class="md:col-span-9 grid grid-cols-1 md:grid-cols-9 gap-3.5">
+                <div class="md:col-span-3">
+                  <label for="as_amount" class="form-label">金額 (C欄，新臺幣) <span class="text-red-500">*</span></label>
+                  <input type="number" min="1" step="1" id="as_amount" class="form-input font-mono font-bold text-blue-800" placeholder="請輸入正整數金額" />
+                </div>
+                <div class="md:col-span-6">
+                  <label for="as_source" class="form-label">計畫來源 (F欄，選填)</label>
+                  <input type="text" id="as_source" class="form-input" placeholder="例如：中央撥補回填、組內科目勻支..." />
+                </div>
               </div>
             </div>
 
@@ -943,16 +948,41 @@
               </div>
             </div>
 
+            <!-- 模式 C：📦 批次加減簽（簡潔快速、支援選用平衡檢核） -->
+            <div id="addSubBatchFields" class="hidden space-y-3 p-4 rounded-xl bg-violet-50/60 border border-violet-200">
+              <div class="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-violet-200">
+                <label class="inline-flex items-center gap-2 text-xs sm:text-sm font-bold text-violet-950 cursor-pointer select-none">
+                  <input type="checkbox" id="as_batchRequireBalance" class="rounded border-violet-400 text-violet-600 focus:ring-violet-500" checked />
+                  <span>⚖️ 啟用平衡檢核（加簽合計＝減簽合計，淨額為 $0；釋出或挹注時可取消勾選）</span>
+                </label>
+                <div class="flex gap-1.5">
+                  <button type="button" id="as_batchAddRowBtn" class="px-2.5 py-1 rounded-lg bg-white hover:bg-violet-100 text-violet-800 border border-violet-300 text-xs font-bold">➕ 新增 1 列</button>
+                  <button type="button" id="as_batchAdd5RowsBtn" class="px-2.5 py-1 rounded-lg bg-white hover:bg-violet-100 text-violet-800 border border-violet-300 text-xs font-bold">➕ 新增 5 列</button>
+                </div>
+              </div>
+              <div id="as_batchSummaryBar" class="p-2.5 rounded-lg bg-white border border-violet-200 text-xs flex flex-wrap items-center gap-x-4 gap-y-1"></div>
+              <div class="hidden sm:grid grid-cols-12 gap-2 px-1 text-[11px] font-bold text-slate-600">
+                <div class="col-span-6">簽證號科目 (3碼)</div>
+                <div class="col-span-2">加簽／減簽</div>
+                <div class="col-span-2 text-right">金額</div>
+                <div class="col-span-1 text-center">預覽號</div>
+                <div class="col-span-1 text-center">刪</div>
+              </div>
+              <div id="as_batchRows" class="space-y-2"></div>
+            </div>
+
             <div class="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
-              <div class="md:col-span-5">
-                <label for="as_purpose" class="form-label">用途說明 (D欄)</label>
-                <input type="text" id="as_purpose" class="form-input" placeholder="例如：原墊付其他計畫經費，中央撥補收回" />
+              <div id="addSubCommonDescRow" class="md:col-span-9 grid grid-cols-1 md:grid-cols-9 gap-3.5">
+                <div class="md:col-span-5">
+                  <label for="as_purpose" class="form-label">用途說明 (D欄)</label>
+                  <input type="text" id="as_purpose" class="form-input" placeholder="例如：原墊付其他計畫經費，中央撥補收回" />
+                </div>
+                <div class="md:col-span-4">
+                  <label for="as_note" class="form-label">備註 (E欄，選填)</label>
+                  <input type="text" id="as_note" class="form-input" placeholder="文號或補充說明" />
+                </div>
               </div>
-              <div class="md:col-span-4">
-                <label for="as_note" class="form-label">備註 (E欄，選填)</label>
-                <input type="text" id="as_note" class="form-input" placeholder="文號或補充說明" />
-              </div>
-              <div class="md:col-span-3">
+              <div class="md:col-span-3 md:ml-auto">
                 <button type="submit" id="as_submitBtn" class="w-full py-2.5 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm shadow-sm">
                   💾 送出寫入「加減簽」
                 </button>

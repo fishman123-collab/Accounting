@@ -5395,10 +5395,24 @@
     if (asDateEl && !asDateEl.value) asDateEl.value = todayIso();
     const asSingleBtn = document.getElementById('addSubModeSingleBtn');
     const asTransferBtn = document.getElementById('addSubModeTransferBtn');
+    const asBatchBtn = document.getElementById('addSubModeBatchBtn');
     if (asSingleBtn && asTransferBtn) {
       asSingleBtn.onclick = function () { setAddSubMode('SINGLE'); };
       asTransferBtn.onclick = function () { setAddSubMode('TRANSFER'); };
     }
+    if (asBatchBtn) {
+      asBatchBtn.onclick = function () { setAddSubMode('BATCH'); };
+    }
+    const asBatchAddBtn = document.getElementById('as_batchAddRowBtn');
+    if (asBatchAddBtn) asBatchAddBtn.onclick = function () { addAddSubBatchRow('減簽'); };
+    const asBatchAdd5Btn = document.getElementById('as_batchAdd5RowsBtn');
+    if (asBatchAdd5Btn) {
+      asBatchAdd5Btn.onclick = function () {
+        for (let i = 0; i < 5; i++) addAddSubBatchRow(i % 2 === 0 ? '減簽' : '加簽');
+      };
+    }
+    const asBatchBalChk = document.getElementById('as_batchRequireBalance');
+    if (asBatchBalChk) asBatchBalChk.onchange = updateAddSubBatchSummary;
     ['as_method', 'as_code3', 'as_customCode', 'as_fromCode3', 'as_fromCustomCode', 'as_toCode3', 'as_toCustomCode'].forEach(function (id) {
       const el = document.getElementById(id);
       if (el) {
@@ -5676,22 +5690,151 @@
   // --- 分頁 5：⚖️ 加減簽／支出收回管理（管理員／審核者專用） ---
   // =========================================================================
 
+  function getAddSubSubjectOptionsHtml() {
+    const sbm = (state.budgetOverview && state.budgetOverview.subjectBalanceMap) || {};
+    const isCtrlOnly = isProjectController() && !isReviewer() && !isTrialUser();
+    const managedSet = isCtrlOnly ? getManagedCode3Set() : null;
+    const list = state.voucherTypes.filter(function (vt) {
+      return !isCtrlOnly || (managedSet && managedSet[vt.short3]);
+    });
+    return '<option value="">-- 請選擇科目 --</option>' + list.map(function (vt) {
+      const sb = sbm[vt.baseCode] || sbm[vt.short3];
+      const door = (sb && sb.budgetDoor) ? ('[' + sb.budgetDoor + '] ') : '';
+      const balStr = sb ? ('（餘額 $' + fmtMoney(sb.balance) + '）') : '';
+      return '<option value="' + esc(vt.short3) + '">' + esc(door + vt.short3 + ' - ' + (vt.prefix || vt.category) + balStr) + '</option>';
+    }).join('');
+  }
+
+  function addAddSubBatchRow(defaultMethod) {
+    const wrap = document.getElementById('as_batchRows');
+    if (!wrap) return;
+    const row = document.createElement('div');
+    row.className = 'as-batch-row grid grid-cols-12 gap-2 items-center p-2 rounded-lg bg-white border border-violet-200';
+    row.innerHTML =
+      '<div class="col-span-12 sm:col-span-6">' +
+        '<select class="form-select as-b-code3 text-xs py-1.5">' + getAddSubSubjectOptionsHtml() + '</select>' +
+      '</div>' +
+      '<div class="col-span-4 sm:col-span-2">' +
+        '<select class="form-select as-b-method text-xs font-bold py-1.5">' +
+          '<option value="加簽">➕ 加簽</option>' +
+          '<option value="減簽">➖ 減簽</option>' +
+        '</select>' +
+      '</div>' +
+      '<div class="col-span-5 sm:col-span-2">' +
+        '<input type="number" min="1" step="1" class="form-input as-b-amt text-xs font-mono font-bold text-right py-1.5" placeholder="金額" />' +
+      '</div>' +
+      '<div class="col-span-2 sm:col-span-1 text-center font-mono text-[11px] font-bold text-violet-700 as-b-preview">-</div>' +
+      '<div class="col-span-1 text-center">' +
+        '<button type="button" class="as-b-del px-2 py-1 rounded bg-slate-100 hover:bg-red-50 text-slate-500 hover:text-red-700 text-xs font-bold" title="移除此列">✕</button>' +
+      '</div>';
+    const mSel = row.querySelector('.as-b-method');
+    if (mSel && (defaultMethod === '加簽' || defaultMethod === '減簽')) mSel.value = defaultMethod;
+    row.querySelector('.as-b-code3').addEventListener('change', updateAddSubBatchSummary);
+    row.querySelector('.as-b-method').addEventListener('change', updateAddSubBatchSummary);
+    row.querySelector('.as-b-amt').addEventListener('input', updateAddSubBatchSummary);
+    row.querySelector('.as-b-del').addEventListener('click', function () {
+      row.remove();
+      updateAddSubBatchSummary();
+    });
+    wrap.appendChild(row);
+    updateAddSubBatchSummary();
+  }
+
+  function updateAddSubBatchSummary() {
+    const bar = document.getElementById('as_batchSummaryBar');
+    const balChk = document.getElementById('as_batchRequireBalance');
+    const requireBal = balChk ? Boolean(balChk.checked) : true;
+    const sbm = (state.budgetOverview && state.budgetOverview.subjectBalanceMap) || {};
+    const rows = Array.from(document.querySelectorAll('#as_batchRows .as-batch-row'));
+
+    let sumAdd = 0, sumSub = 0, curNet = 0, capNet = 0, validCnt = 0;
+    const seqOffset = {};
+    rows.forEach(function (r) {
+      const c3 = r.querySelector('.as-b-code3').value;
+      const mth = r.querySelector('.as-b-method').value;
+      const amt = Math.round(Number(r.querySelector('.as-b-amt').value || 0));
+      const prevEl = r.querySelector('.as-b-preview');
+
+      if (c3) {
+        const baseNext = Number(state.nextAddSub2Map[c3] || '1');
+        const usedOff = seqOffset[c3] || 0;
+        const seqNum = baseNext + usedOff;
+        seqOffset[c3] = usedOff + 1;
+        if (prevEl) prevEl.textContent = c3 + String(seqNum).padStart(2, '0');
+        if (amt > 0) {
+          validCnt++;
+          const signed = mth === '加簽' ? amt : -amt;
+          if (mth === '加簽') sumAdd += amt;
+          else sumSub += amt;
+          const vt = state.voucherTypeMap[c3] || {};
+          const sb = (vt.baseCode && sbm[vt.baseCode]) || sbm[c3] || {};
+          if (sb.budgetDoor === '資本門') capNet += signed;
+          else curNet += signed;
+        }
+      } else if (prevEl) {
+        prevEl.textContent = '-';
+      }
+    });
+
+    if (!bar) return;
+    const net = sumAdd - sumSub;
+    let statusBadge = '';
+    if (validCnt === 0) {
+      statusBadge = '<span class="text-slate-500">尚未填寫有效項目</span>';
+    } else if (requireBal) {
+      if (net === 0 && curNet === 0 && capNet === 0) {
+        statusBadge = '<span class="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 font-bold">✅ 已平衡（$0）</span>';
+      } else if (net === 0 && (curNet !== 0 || capNet !== 0)) {
+        statusBadge = '<span class="px-2 py-0.5 rounded-full bg-red-100 text-red-800 font-bold">⛔ 跨門不平衡（經常 ' + (curNet > 0 ? '+' : '') + '$' + fmtMoney(curNet) + '／資本 ' + (capNet > 0 ? '+' : '') + '$' + fmtMoney(capNet) + '）</span>';
+      } else {
+        statusBadge = '<span class="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 font-bold">⚠️ 差額 ' + (net > 0 ? '+' : '') + '$' + fmtMoney(net) + '（尚未歸零）</span>';
+      }
+    } else {
+      statusBadge = '<span class="px-2 py-0.5 rounded-full bg-slate-200 text-slate-700 font-bold">淨額 ' + (net > 0 ? '+' : '') + '$' + fmtMoney(net) + '（已關閉平衡檢核）</span>';
+    }
+
+    bar.innerHTML =
+      '<span>有效筆數：<strong>' + validCnt + '</strong></span>' +
+      '<span class="text-emerald-700">加簽：<strong>+$' + fmtMoney(sumAdd) + '</strong></span>' +
+      '<span class="text-amber-700">減簽：<strong>-$' + fmtMoney(sumSub) + '</strong></span>' +
+      statusBadge;
+  }
+
   function setAddSubMode(mode) {
-    state.addSubMode = mode === 'TRANSFER' ? 'TRANSFER' : 'SINGLE';
+    state.addSubMode = (mode === 'TRANSFER' || mode === 'BATCH') ? mode : 'SINGLE';
     const isXfer = state.addSubMode === 'TRANSFER';
+    const isBatch = state.addSubMode === 'BATCH';
     const singleBtn = document.getElementById('addSubModeSingleBtn');
     const xferBtn = document.getElementById('addSubModeTransferBtn');
+    const batchBtn = document.getElementById('addSubModeBatchBtn');
     const singleBox = document.getElementById('addSubSingleFields');
     const xferBox = document.getElementById('addSubTransferFields');
-    if (singleBox) singleBox.classList.toggle('hidden', isXfer);
+    const batchBox = document.getElementById('addSubBatchFields');
+    const commonAmtSource = document.getElementById('addSubCommonAmtSourceRow');
+    const commonDesc = document.getElementById('addSubCommonDescRow');
+    const submitBtn = document.getElementById('as_submitBtn');
+
+    if (singleBox) singleBox.classList.toggle('hidden', isXfer || isBatch);
     if (xferBox) xferBox.classList.toggle('hidden', !isXfer);
-    if (singleBtn && xferBtn) {
-      singleBtn.className = isXfer
-        ? 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-700 hover:bg-white'
-        : 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-blue-600 text-white';
-      xferBtn.className = isXfer
-        ? 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-indigo-600 text-white'
-        : 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-700 hover:bg-white';
+    if (batchBox) batchBox.classList.toggle('hidden', !isBatch);
+    if (commonAmtSource) commonAmtSource.classList.toggle('hidden', isBatch);
+    if (commonDesc) commonDesc.classList.toggle('hidden', isBatch);
+
+    const idleCls = 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold text-slate-700 hover:bg-white';
+    if (singleBtn) singleBtn.className = (!isXfer && !isBatch) ? 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-blue-600 text-white' : idleCls;
+    if (xferBtn) xferBtn.className = isXfer ? 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-indigo-600 text-white' : idleCls;
+    if (batchBtn) batchBtn.className = isBatch ? 'px-3.5 py-1.5 rounded-md text-xs sm:text-sm font-bold bg-violet-700 text-white' : idleCls;
+    if (submitBtn) {
+      submitBtn.textContent = isBatch ? '📦 批次寫入「加減簽」' : '💾 送出寫入「加減簽」';
+    }
+    if (isBatch) {
+      const wrap = document.getElementById('as_batchRows');
+      if (wrap && wrap.children.length === 0) {
+        addAddSubBatchRow('減簽');
+        addAddSubBatchRow('加簽');
+      } else {
+        updateAddSubBatchSummary();
+      }
     }
     updateAddSubCodePreview();
   }
@@ -5754,6 +5897,14 @@
     populateAddSubSubjectSelects();
     const dEl = document.getElementById('as_date');
     if (dEl && !dEl.value) dEl.value = todayIso();
+    // 同步更新批次列內下拉選單（保留已選值）
+    const batchOptHtml = getAddSubSubjectOptionsHtml();
+    document.querySelectorAll('#as_batchRows .as-b-code3').forEach(function (sel) {
+      const prev = sel.value;
+      sel.innerHTML = batchOptHtml;
+      if (prev && Array.from(sel.options).some(function (o) { return o.value === prev; })) sel.value = prev;
+    });
+    updateAddSubBatchSummary();
     updateAddSubCodePreview();
     renderAddSubTable();
   }
@@ -5829,6 +5980,93 @@
     }
     const mode = state.addSubMode || 'SINGLE';
     const date = (document.getElementById('as_date').value || todayIso()).trim();
+
+    if (mode === 'BATCH') {
+      const requireBalance = Boolean(document.getElementById('as_batchRequireBalance') && document.getElementById('as_batchRequireBalance').checked);
+      const rowEls = Array.from(document.querySelectorAll('#as_batchRows .as-batch-row'));
+      const batchItems = [];
+      for (let i = 0; i < rowEls.length; i++) {
+        const r = rowEls[i];
+        const c3 = r.querySelector('.as-b-code3').value;
+        const mth = r.querySelector('.as-b-method').value;
+        const amt = Math.round(Number(r.querySelector('.as-b-amt').value || 0));
+        if (!c3 && (!amt || amt <= 0)) continue;
+        if (!c3) {
+          showToast('第 ' + (i + 1) + ' 列：請選擇簽證號科目！', 'error');
+          return;
+        }
+        if (!amt || amt <= 0) {
+          showToast('第 ' + (i + 1) + ' 列：金額必須為大於 0 的正整數！', 'error');
+          r.querySelector('.as-b-amt').focus();
+          return;
+        }
+        batchItems.push({ code3: c3, method: mth, amount: amt });
+      }
+      if (batchItems.length === 0) {
+        showToast('請至少填寫 1 筆有效的批次加減簽項目。', 'error');
+        return;
+      }
+      let sumAdd = 0, sumSub = 0, curNet = 0, capNet = 0;
+      const sbm = (state.budgetOverview && state.budgetOverview.subjectBalanceMap) || {};
+      batchItems.forEach(function (it) {
+        const signed = it.method === '加簽' ? it.amount : -it.amount;
+        if (it.method === '加簽') sumAdd += it.amount;
+        else sumSub += it.amount;
+        const vt = state.voucherTypeMap[it.code3] || {};
+        const sb = (vt.baseCode && sbm[vt.baseCode]) || sbm[it.code3] || {};
+        if (sb.budgetDoor === '資本門') capNet += signed;
+        else curNet += signed;
+      });
+      if (requireBalance) {
+        if (sumAdd - sumSub !== 0) {
+          showToast('⚖️ 尚未平衡！目前加簽 $' + fmtMoney(sumAdd) + '、減簽 $' + fmtMoney(sumSub) + '，淨額 ' + ((sumAdd - sumSub) > 0 ? '+' : '') + '$' + fmtMoney(sumAdd - sumSub) + '（若要釋出或挹注，請取消勾選平衡檢核）。', 'error');
+          return;
+        }
+        if (curNet !== 0 || capNet !== 0) {
+          showToast('⛔ 經常門與資本門不可互相平衡流用！請確認各門淨額皆為 $0。', 'error');
+          return;
+        }
+      }
+
+      if (isTrialUser()) {
+        if (!state.trialBaseline) captureTrialBaseline();
+        const dm = date.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+        const dispDate = dm ? (Number(dm[2]) + '/' + Number(dm[3])) : date;
+        const seqOff = {};
+        batchItems.forEach(function (it, idx) {
+          const vt = state.voucherTypeMap[it.code3] || {};
+          const nextNum = Number(state.nextAddSub2Map[it.code3] || '1') + (seqOff[it.code3] || 0);
+          seqOff[it.code3] = (seqOff[it.code3] || 0) + 1;
+          const code5 = it.code3 + String(nextNum).padStart(2, '0');
+          state.addSubRecords.unshift({ sheetRow: -Date.now() - idx, dateIso: date, dateDisplay: dispDate, code: code5, code3: it.code3, subjectName: vt.prefix || '', amount: it.amount, purpose: '', note: '', source: '', method: it.method });
+        });
+        trialRecomputeClientState();
+        const bWrap = document.getElementById('as_batchRows');
+        if (bWrap) { bWrap.innerHTML = ''; addAddSubBatchRow('減簽'); addAddSubBatchRow('加簽'); }
+        showToast('🧪 [體驗模式] 已模擬批次寫入 ' + batchItems.length + ' 筆加減簽！', 'success');
+        return;
+      }
+
+      if (state.isBusy) return;
+      setActionOverlay(true, '正在批次寫入「加減簽」工作表...', '正在配號並寫入 ' + batchItems.length + ' 筆紀錄，完成後同步重算經費統計表。');
+      try {
+        const res = await callGasApi('createAddSubRecord', { mode: 'BATCH', date: date, requireBalance: requireBalance, items: batchItems });
+        if (!res || !res.success) {
+          showToast((res && res.error) || '批次寫入失敗', 'error');
+          return;
+        }
+        if (res.data) applyInitialData(res.data);
+        showToast(res.message || '批次寫入成功！', 'success');
+        const bWrap = document.getElementById('as_batchRows');
+        if (bWrap) { bWrap.innerHTML = ''; addAddSubBatchRow('減簽'); addAddSubBatchRow('加簽'); }
+      } catch (err) {
+        showToast('連線失敗：' + err.message, 'error');
+      } finally {
+        setActionOverlay(false);
+      }
+      return;
+    }
+
     const amount = Math.round(Number(document.getElementById('as_amount').value || 0));
     const source = document.getElementById('as_source').value.trim();
     const purpose = document.getElementById('as_purpose').value.trim();
