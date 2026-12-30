@@ -127,6 +127,7 @@
     records: [],
     vouchers: [],
     nextSerialMap: {},
+    blankReuseSerialMap: {},
     addSubRecords: [],
     nextAddSub2Map: {},
     recoverUsedByCode3: {},
@@ -803,6 +804,7 @@
     state.records = data.records || [];
     state.vouchers = data.vouchers || [];
     state.nextSerialMap = data.nextSerialMap || {};
+    state.blankReuseSerialMap = data.blankReuseSerialMap || {};
     state.addSubRecords = data.addSubRecords || [];
     state.nextAddSub2Map = data.nextAddSub2Map || {};
     state.recoverUsedByCode3 = data.recoverUsedByCode3 || {};
@@ -835,7 +837,7 @@
 
     // 更新導覽列徽章數字
     document.getElementById('recordsCountBadge').textContent = state.vouchers.length;
-    const pendingCount = state.vouchers.filter(function (v) { return !v.isApproved; }).length;
+    const pendingCount = state.vouchers.filter(function (v) { return !v.isApproved && !v.isBlankSlot; }).length;
     document.getElementById('pendingCountBadge').textContent = pendingCount;
     const itBadge = document.getElementById('internalTransferCountBadge');
     if (itBadge) itBadge.textContent = state.internalTransfers.length;
@@ -1087,7 +1089,7 @@
 
     // 3. 更新畫面徽章、篩選器、儀表板與列表
     document.getElementById('recordsCountBadge').textContent = state.vouchers.length;
-    const pendingCount = state.vouchers.filter(function (v) { return !v.isApproved; }).length;
+    const pendingCount = state.vouchers.filter(function (v) { return !v.isApproved && !v.isBlankSlot; }).length;
     document.getElementById('pendingCountBadge').textContent = pendingCount;
     const itBadge = document.getElementById('internalTransferCountBadge');
     if (itBadge) itBadge.textContent = state.internalTransfers.length;
@@ -2455,7 +2457,8 @@
         previewCode18 = state.editingOriginalCode + '（維持原號）';
       } else {
         const next3 = state.nextSerialMap[vt.baseCode] || '001';
-        previewCode18 = vt.baseCode + next3 + '（送出時自動鎖定配號）';
+        const isBlankReuse = state.blankReuseSerialMap && state.blankReuseSerialMap[vt.baseCode] === next3;
+        previewCode18 = vt.baseCode + next3 + (isBlankReuse ? '（♻️ 優先複用空號）' : '（送出時自動鎖定配號）');
       }
 
       let balLine = '';
@@ -3511,9 +3514,10 @@
     const kw = normText(document.getElementById('recFilterKeyword').value);
 
     return state.vouchers.filter(function (v) {
-      if (st === 'PENDING' && v.isApproved) return false;
-      if (st === 'PROCURING' && (v.isApproved || v.method !== '請購中')) return false;
-      if (st === 'APPROVED' && !v.isApproved) return false;
+      if (st === 'PENDING' && (v.isApproved || v.isBlankSlot)) return false;
+      if (st === 'PROCURING' && (v.isApproved || v.isBlankSlot || v.method !== '請購中')) return false;
+      if (st === 'APPROVED' && (!v.isApproved || v.isBlankSlot)) return false;
+      if (st === 'BLANK' && !v.isBlankSlot) return false;
       if (cr && v.creator !== cr) return false;
       if (sr && v.source !== sr) return false;
       if (mt && v.method !== mt) return false;
@@ -3548,25 +3552,33 @@
       tbody.innerHTML = '<tr><td colspan="7" class="py-10 text-center text-slate-400">找不到符合篩選條件的簽付紀錄</td></tr>';
     } else {
       tbody.innerHTML = pageItems.map(function (v) {
-        const isProc = !v.isApproved && v.method === '請購中';
-        const statusHtml = v.isApproved
-          ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">🔒 已審核唯讀</span>' +
-            '<div class="text-[11px] text-emerald-700 mt-0.5">送出：' + esc(v.sendDateDisplay || v.sendDate) + '</div>'
-          : (isProc
-            ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800 border border-violet-200">🛒 請購中（已預扣）</span>' +
-              '<div class="text-[11px] text-slate-400 mt-0.5">建檔：' + esc(v.createDateDisplay || v.createDate || '-') + '</div>'
-            : '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">⏳ 待審核</span>' +
-              '<div class="text-[11px] text-slate-400 mt-0.5">建檔：' + esc(v.createDateDisplay || v.createDate || '-') + '</div>');
+        const isBlank = Boolean(v.isBlankSlot);
+        const isProc = !v.isApproved && !isBlank && v.method === '請購中';
+        const statusHtml = isBlank
+          ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-600 border border-dashed border-slate-400">⬜ 空號待用</span>' +
+            '<div class="text-[11px] text-slate-400 mt-0.5">保留列・優先複用</div>'
+          : (v.isApproved
+            ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-slate-200 text-slate-700">🔒 已審核唯讀</span>' +
+              '<div class="text-[11px] text-emerald-700 mt-0.5">送出：' + esc(v.sendDateDisplay || v.sendDate) + '</div>'
+            : (isProc
+              ? '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-violet-100 text-violet-800 border border-violet-200">🛒 請購中（已預扣）</span>' +
+                '<div class="text-[11px] text-slate-400 mt-0.5">建檔：' + esc(v.createDateDisplay || v.createDate || '-') + '</div>'
+              : '<span class="inline-flex items-center px-2 py-0.5 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">⏳ 待審核</span>' +
+                '<div class="text-[11px] text-slate-400 mt-0.5">建檔：' + esc(v.createDateDisplay || v.createDate || '-') + '</div>'));
 
         const multiBadge = v.payees.length > 1
           ? '<span class="ml-1 px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 text-[11px] font-bold">👥 ' + v.payees.length + '人</span>'
           : '';
-        const payeeNames = v.payees.map(function (p) { return p.payeeName || '(未填)'; }).slice(0, 2).join('、') +
-          (v.payees.length > 2 ? ' 等' + v.payees.length + '人' : '');
+        const payeeNames = isBlank
+          ? '<span class="text-slate-400 italic">（空號待用）</span>'
+          : (v.payees.map(function (p) { return p.payeeName || '(未填)'; }).slice(0, 2).join('、') +
+            (v.payees.length > 2 ? ' 等' + v.payees.length + '人' : ''));
 
-        // 待審核單可修改／刪除；已審核單對「管理員／審核者」或該科目「計畫預控」開放【更正】（保留原送出日）
+        // 空號待用不開放刪除/一般修改（自動給號或反向回填將自動複用）；待審核單可修改／刪除；已審核單對「管理員／審核者」或該科目「計畫預控」開放【更正】
         let editDeleteBtns = '';
-        if (!v.isApproved) {
+        if (isBlank) {
+          editDeleteBtns = '<span class="text-[11px] text-slate-400">待自動複用</span>';
+        } else if (!v.isApproved) {
           editDeleteBtns =
             '<button type="button" class="rec-edit-btn px-2 py-1 rounded bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 text-xs font-semibold" data-key="' + esc(v.groupKey) + '">✏️ 修改</button>' +
             '<button type="button" class="rec-del-btn px-2 py-1 rounded bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-semibold" data-key="' + esc(v.groupKey) + '">🗑️ 刪除</button>';
@@ -3706,7 +3718,7 @@
 
   function renderApprovalTable() {
     updateApproveDatePreview();
-    const pendingList = state.vouchers.filter(function (v) { return !v.isApproved; });
+    const pendingList = state.vouchers.filter(function (v) { return !v.isApproved && !v.isBlankSlot; });
     const tbody = document.getElementById('approvalTbody');
     const canApprove = isReviewer() || isTrialUser();
 
@@ -5405,7 +5417,7 @@
       state.selectedPendingSet = {};
       if (checked) {
         state.vouchers.forEach(function (v) {
-          if (!v.isApproved) state.selectedPendingSet[v.groupKey] = true;
+          if (!v.isApproved && !v.isBlankSlot) state.selectedPendingSet[v.groupKey] = true;
         });
       }
       renderApprovalTable();
