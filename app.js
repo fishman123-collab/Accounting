@@ -1260,6 +1260,8 @@
     setTxt('kpiCapitalAllocatable', '$' + fmtMoney(cap.allocatable));
     setTxt('kpiCapitalSpent', '$' + fmtMoney(cap.totalSpent));
     setTxt('kpiCapitalBudget', '$' + fmtMoney(cap.annualBudget));
+    const capCard = document.getElementById('kpiCapitalDoorCard');
+    if (capCard) capCard.classList.toggle('hidden', (cap.count || 0) === 0);
 
     setTxt('doorBtnAllCount', (cur.count || 0) + (cap.count || 0));
     setTxt('doorBtnCurCount', cur.count || 0);
@@ -3986,23 +3988,39 @@
     const leftBtns = voucher.isApproved
       ? (canEditVoucher(voucher)
           ? '<div class="flex items-center gap-2">' +
-              '<button type="button" id="modalEditBtn" class="px-3.5 py-1.5 rounded-lg bg-orange-500 hover:bg-orange-600 text-white text-xs font-bold">🔧 更正此單</button>' +
-              '<span class="text-xs text-slate-500 font-semibold hidden sm:inline">保留原送出日期</span>' +
+              '<button type="button" id="modalEditBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold">🔧 更正此單</button>' +
+              '<span class="text-[11px] text-slate-400 hidden sm:inline">保留原送出日</span>' +
             '</div>'
-          : '<span class="text-xs text-slate-500 font-semibold">🔒 此案件已審核完畢，僅供檢視與列印</span>')
+          : '<span class="text-xs text-slate-500 font-medium">🔒 已審核鎖定，僅供檢視與列印</span>')
       : '<div class="flex gap-2">' +
-          '<button type="button" id="modalEditBtn" class="px-3.5 py-1.5 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold">✏️ 修改此單</button>' +
-          '<button type="button" id="modalDeleteBtn" class="px-3.5 py-1.5 rounded-lg bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 text-xs font-bold">🗑️ 刪除</button>' +
+          '<button type="button" id="modalEditBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold">✏️ 修改此單</button>' +
+          '<button type="button" id="modalDeleteBtn" class="px-3 py-1.5 rounded-lg border border-red-200 bg-white hover:bg-red-50 text-red-700 text-xs font-semibold">🗑️ 刪除</button>' +
         '</div>';
 
     footer.innerHTML =
       leftBtns +
-      '<div class="flex flex-wrap gap-2">' +
-        '<button type="button" id="modalAdvanceLoanBtn" class="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 text-xs font-bold">📄 預借申請單</button>' +
-        '<button type="button" id="modalTaxFormBtn" class="px-3.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold">🧾 列扣所得</button>' +
-        '<button type="button" id="modalCloneBtn" class="px-3.5 py-1.5 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-xs font-bold">📋 複製為新單</button>' +
+      '<div class="flex items-center gap-2">' +
+        '<div class="ui-menu-wrap">' +
+          '<button type="button" id="detailMoreMenuBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-50 text-slate-700 text-xs font-semibold">⋯ 更多作業 ▾</button>' +
+          '<div id="detailMoreMenu" class="ui-menu-panel menu-up hidden">' +
+            '<button type="button" id="modalAdvanceLoanBtn" class="ui-menu-item">📄 預借款項申請單</button>' +
+            '<button type="button" id="modalTaxFormBtn" class="ui-menu-item">🧾 填報列扣所得</button>' +
+            '<button type="button" id="modalCloneBtn" class="ui-menu-item">📋 複製為新單</button>' +
+          '</div>' +
+        '</div>' +
         '<button type="button" id="modalPrintBtn" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm">🖨️ 動支單預覽 / 列印</button>' +
       '</div>';
+
+    const detailMoreBtn = document.getElementById('detailMoreMenuBtn');
+    const detailMorePanel = document.getElementById('detailMoreMenu');
+    if (detailMoreBtn && detailMorePanel) {
+      detailMoreBtn.onclick = function (ev) {
+        ev.stopPropagation();
+        const willOpen = detailMorePanel.classList.contains('hidden');
+        document.querySelectorAll('.ui-menu-panel').forEach(function (p) { p.classList.add('hidden'); });
+        if (willOpen) detailMorePanel.classList.remove('hidden');
+      };
+    }
 
     const modalAdvanceLoanBtnEl = document.getElementById('modalAdvanceLoanBtn');
     if (modalAdvanceLoanBtnEl) {
@@ -4854,8 +4872,8 @@
         document.querySelectorAll('.dash-subtab').forEach(function (b) {
           const active = b.getAttribute('data-subtab') === sub;
           b.className = active
-            ? 'dash-subtab px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-blue-600 text-white'
-            : 'dash-subtab px-3.5 py-1.5 rounded-lg text-sm font-semibold bg-white text-slate-700 border border-slate-300 hover:bg-slate-100';
+            ? 'dash-subtab px-3 py-1 rounded-md text-xs sm:text-sm font-semibold bg-white text-blue-700 shadow-sm'
+            : 'dash-subtab px-3 py-1 rounded-md text-xs sm:text-sm font-semibold text-slate-600 hover:text-slate-900';
         });
         document.querySelectorAll('.dash-subpanel').forEach(function (p) {
           p.classList.toggle('hidden', p.id !== 'dash-' + sub);
@@ -7599,6 +7617,33 @@
       if (ae && ae.tagName === 'INPUT' && ae.type === 'number') ae.blur();
     }, { passive: true });
     initExtBridge();
+    // 頂部精簡下拉選單（單據工具 / 帳號選單）
+    const closeAllUiMenus = function () {
+      document.querySelectorAll('.ui-menu-panel').forEach(function (p) { p.classList.add('hidden'); });
+    };
+    const bindUiMenu = function (btnId, panelId) {
+      const btn = document.getElementById(btnId);
+      const panel = document.getElementById(panelId);
+      if (!btn || !panel) return;
+      btn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        const willOpen = panel.classList.contains('hidden');
+        closeAllUiMenus();
+        if (willOpen) panel.classList.remove('hidden');
+      });
+      panel.addEventListener('click', function (ev) {
+        if (ev.target && ev.target.closest('button, a')) {
+          closeAllUiMenus();
+        }
+      });
+    };
+    bindUiMenu('headerToolsMenuBtn', 'headerToolsMenu');
+    bindUiMenu('headerUserMenuBtn', 'headerUserMenu');
+    document.addEventListener('click', closeAllUiMenus);
+    const hdrSplitBtn = document.getElementById('headerOpenSplitBtn');
+    if (hdrSplitBtn) hdrSplitBtn.addEventListener('click', function () { openExpenseSplitModal([]); });
+    const hdrAdvBtn = document.getElementById('headerOpenAdvanceBtn');
+    if (hdrAdvBtn) hdrAdvBtn.addEventListener('click', function () { openAdvanceLoanModal(null); });
     // 跨科目分攤模式綁定
     const splitChk = document.getElementById('f_splitModeChk');
     if (splitChk) {
