@@ -2218,6 +2218,13 @@
 
     document.getElementById('f_summary').value = (prefill && prefill.summary) || '';
 
+    const splitWrap = document.getElementById('splitVoucherToggleWrap');
+    const splitChk = document.getElementById('f_splitModeChk');
+    const splitBox = document.getElementById('splitVoucherBox');
+    if (splitWrap) splitWrap.classList.remove('hidden');
+    if (splitChk) splitChk.checked = false;
+    if (splitBox) splitBox.classList.add('hidden');
+
     // 重建受款人卡片
     const container = document.getElementById('payeesContainer');
     container.innerHTML = '';
@@ -2275,6 +2282,12 @@
     if (mInp) mInp.value = voucher.voucherCode || '';
     updateManualVoucherPreview();
     document.getElementById('f_summary').value = voucher.summary || '';
+    const splitWrapEdit = document.getElementById('splitVoucherToggleWrap');
+    const splitChkEdit = document.getElementById('f_splitModeChk');
+    const splitBoxEdit = document.getElementById('splitVoucherBox');
+    if (splitWrapEdit) splitWrapEdit.classList.add('hidden');
+    if (splitChkEdit) splitChkEdit.checked = false;
+    if (splitBoxEdit) splitBoxEdit.classList.add('hidden');
     state.lastAutoSummaryPrefix = voucher.source ? (voucher.source + '-') : '';
     const editBannerTitle = document.getElementById('editingVoucherCodeText');
     if (editBannerTitle) {
@@ -3160,14 +3173,17 @@
       showToast('請選擇「動支方式 (E欄)」。', 'error');
       return;
     }
-    if (!baseCode || !state.voucherTypeMap[baseCode]) {
-      showToast('請從下拉選單選擇有效的「簽證號科目 (G欄)」。', 'error');
-      document.getElementById('f_voucherBaseDisplay').focus();
-      return;
-    }
     if (!summary) {
       showToast('請填寫「摘要（用途說明，H欄）」。', 'error');
       document.getElementById('f_summary').focus();
+      return;
+    }
+
+    const splitModeChkEl = document.getElementById('f_splitModeChk');
+    const isSplitCreate = (state.formMode === 'CREATE' && splitModeChkEl && splitModeChkEl.checked);
+    if (!isSplitCreate && (!baseCode || !state.voucherTypeMap[baseCode])) {
+      showToast('請從下拉選單選擇有效的「簽證號科目 (G欄)」。', 'error');
+      document.getElementById('f_voucherBaseDisplay').focus();
       return;
     }
 
@@ -3249,6 +3265,12 @@
         accountName: accountName,
         accountNo: accountNo
       });
+    }
+
+    // 跨科目分攤模式：一次建立 2～4 筆系列簽付單並自動開啟「支出科目分攤表」
+    if (isSplitCreate) {
+      await handleSplitVoucherSubmit(creator, method, summary, payeesPayload);
+      return;
     }
 
     // 檢查管理員／審核者手動指定／修改簽付號
@@ -3976,10 +3998,19 @@
     footer.innerHTML =
       leftBtns +
       '<div class="flex flex-wrap gap-2">' +
+        '<button type="button" id="modalAdvanceLoanBtn" class="px-3 py-1.5 rounded-lg bg-sky-50 hover:bg-sky-100 text-sky-900 border border-sky-300 text-xs font-bold">📄 預借申請單</button>' +
         '<button type="button" id="modalTaxFormBtn" class="px-3.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold">🧾 列扣所得</button>' +
         '<button type="button" id="modalCloneBtn" class="px-3.5 py-1.5 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-xs font-bold">📋 複製為新單</button>' +
         '<button type="button" id="modalPrintBtn" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm">🖨️ 動支單預覽 / 列印</button>' +
       '</div>';
+
+    const modalAdvanceLoanBtnEl = document.getElementById('modalAdvanceLoanBtn');
+    if (modalAdvanceLoanBtnEl) {
+      modalAdvanceLoanBtnEl.onclick = function () {
+        closeModal('detailModal');
+        openAdvanceLoanModal(voucher);
+      };
+    }
 
     const modalTaxFormBtnEl = document.getElementById('modalTaxFormBtn');
     if (modalTaxFormBtnEl) {
@@ -6634,6 +6665,579 @@
   }
 
   // =========================================================================
+  // --- 跨科目分攤模式 + 預借款項申請單 + 支出科目分攤表 (A4 列印) ---
+  // =========================================================================
+  function amountToChineseUpper(num) {
+    let n = Math.floor(Math.abs(Number(num) || 0));
+    if (n === 0) return '零';
+    const digits = ['零', '壹', '貳', '參', '肆', '伍', '陸', '柒', '捌', '玖'];
+    const units = ['', '拾', '佰', '仟'];
+    const bigUnits = ['', '萬', '億', '兆'];
+    let result = '';
+    let bigIdx = 0;
+    while (n > 0) {
+      const seg = n % 10000;
+      if (seg > 0) {
+        let segStr = '';
+        let zeroFlag = false;
+        let tmp = seg;
+        for (let i = 0; i < 4; i++) {
+          const d = tmp % 10;
+          if (d === 0) {
+            if (segStr && !zeroFlag) {
+              segStr = '零' + segStr;
+              zeroFlag = true;
+            }
+          } else {
+            segStr = digits[d] + units[i] + segStr;
+            zeroFlag = false;
+          }
+          tmp = Math.floor(tmp / 10);
+        }
+        result = segStr + bigUnits[bigIdx] + (result && result.charAt(0) !== '零' && seg < 1000 ? '' : '') + result;
+      } else if (result && result.charAt(0) !== '零') {
+        result = '零' + result;
+      }
+      n = Math.floor(n / 10000);
+      bigIdx++;
+    }
+    return result.replace(/零+/g, '零').replace(/零$/, '');
+  }
+
+  function isoToRocFull(isoStr) {
+    const m = String(isoStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    return '中華民國' + (Number(m[1]) - 1911) + '年' + Number(m[2]) + '月' + Number(m[3]) + '日';
+  }
+
+  function isoToRocShort(isoStr) {
+    const m = String(isoStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    return (Number(m[1]) - 1911) + '年' + Number(m[2]) + '月' + Number(m[3]) + '日';
+  }
+
+  function isoToRocDot(isoStr) {
+    const m = String(isoStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    return (Number(m[1]) - 1911) + '.' + Number(m[2]) + '.' + Number(m[3]);
+  }
+
+  function addDaysToIso(isoStr, days) {
+    const m = String(isoStr || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+    if (!m) return '';
+    const d = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + Number(days || 0));
+    return d.getFullYear() + '-' + ('0' + (d.getMonth() + 1)).slice(-2) + '-' + ('0' + d.getDate()).slice(-2);
+  }
+
+  function downloadJsonDraft(filename, dataObj) {
+    const blob = new Blob([JSON.stringify(dataObj, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+  }
+
+  function openPrintWindowWithHtml(htmlStr) {
+    const w = window.open('', '_blank');
+    if (!w) {
+      showToast('瀏覽器攔截了彈出視窗，請允許彈出視窗後再列印。', 'error');
+      return;
+    }
+    w.document.open();
+    w.document.write(htmlStr);
+    w.document.close();
+  }
+
+  function buildSplitVoucherRowHtml(baseCode, source, amount) {
+    const vtOpts = '<option value="">-- 請選擇簽證號科目 --</option>' +
+      (state.voucherTypes || []).map(function (vt) {
+        const label = vt.short3 + '｜' + (vt.prefix || vt.category || vt.baseCode);
+        return '<option value="' + esc(vt.baseCode) + '"' + (vt.baseCode === baseCode ? ' selected' : '') + '>' + esc(label) + '</option>';
+      }).join('');
+    const srcOpts = '<option value="">(不指定計畫)</option>' +
+      (state.expenseSources || []).map(function (s) {
+        return '<option value="' + esc(s) + '"' + (s === source ? ' selected' : '') + '>' + esc(s) + '</option>';
+      }).join('');
+    return (
+      '<div class="split-voucher-row grid grid-cols-12 gap-1.5 items-center bg-white p-2 rounded-lg border border-teal-200">' +
+        '<div class="col-span-5"><select class="form-select text-xs sv-base">' + vtOpts + '</select></div>' +
+        '<div class="col-span-4"><select class="form-select text-xs sv-source">' + srcOpts + '</select></div>' +
+        '<div class="col-span-2"><input type="number" class="form-input text-xs font-mono sv-amount" placeholder="金額" value="' + (Number(amount) > 0 ? Math.round(Number(amount)) : '') + '" /></div>' +
+        '<div class="col-span-1 text-center"><button type="button" class="sv-del-btn text-red-600 hover:bg-red-50 rounded px-1.5 py-1 text-xs font-bold" title="移除">✕</button></div>' +
+      '</div>'
+    );
+  }
+
+  function updateSplitVoucherSummary() {
+    const bar = document.getElementById('splitVoucherSummaryBar');
+    if (!bar) return;
+    let splitSum = 0;
+    document.querySelectorAll('#splitVoucherRows .sv-amount').forEach(function (inp) {
+      splitSum += Math.round(Number(inp.value || 0) || 0);
+    });
+    let payeeSum = 0;
+    document.querySelectorAll('#payeesContainer .py-amount').forEach(function (inp) {
+      payeeSum += Math.round(Number(String(inp.value || '').replace(/,/g, '')) || 0);
+    });
+    const ok = splitSum > 0 && splitSum === payeeSum;
+    bar.className = 'text-xs font-semibold ' + (ok ? 'text-emerald-700' : 'text-amber-700');
+    bar.textContent = '分攤合計：$' + fmtMoney(splitSum) + ' ／ 受款人合計：$' + fmtMoney(payeeSum) + (ok ? ' ✅ 金額相符' : '（請確認兩者一致）');
+  }
+
+  function bindSplitRowEvents(rowEl) {
+    if (!rowEl) return;
+    const amt = rowEl.querySelector('.sv-amount');
+    if (amt) amt.addEventListener('input', updateSplitVoucherSummary);
+    const del = rowEl.querySelector('.sv-del-btn');
+    if (del) {
+      del.addEventListener('click', function () {
+        const container = document.getElementById('splitVoucherRows');
+        if (!container) return;
+        if (container.querySelectorAll('.split-voucher-row').length <= 2) {
+          showToast('跨科目分攤至少需保留 2 個分攤科目。', 'error');
+          return;
+        }
+        rowEl.remove();
+        updateSplitVoucherSummary();
+      });
+    }
+    const baseSel = rowEl.querySelector('.sv-base');
+    if (baseSel && typeof enhanceSelectToSmartCombo === 'function') {
+      enhanceSelectToSmartCombo(baseSel, '輸入 3 碼或關鍵字');
+    }
+  }
+
+  function initSplitVoucherRows() {
+    const container = document.getElementById('splitVoucherRows');
+    if (!container) return;
+    const curBase = (document.getElementById('f_voucherBaseCode').value || '').trim();
+    const curSrc = (document.getElementById('f_source').value || '').trim();
+    container.innerHTML = buildSplitVoucherRowHtml(curBase, curSrc, '') + buildSplitVoucherRowHtml('', curSrc, '');
+    container.querySelectorAll('.split-voucher-row').forEach(bindSplitRowEvents);
+    updateSplitVoucherSummary();
+  }
+
+  async function handleSplitVoucherSubmit(creator, method, summary, payeesPayload) {
+    const rowEls = Array.from(document.querySelectorAll('#splitVoucherRows .split-voucher-row'));
+    if (rowEls.length < 2) {
+      showToast('跨科目分攤至少需填寫 2 個分攤科目。', 'error');
+      return;
+    }
+    const splitItems = [];
+    let splitSum = 0;
+    for (let i = 0; i < rowEls.length; i++) {
+      const b = (rowEls[i].querySelector('.sv-base').value || '').trim();
+      const s = (rowEls[i].querySelector('.sv-source').value || '').trim();
+      const a = Math.round(Number(rowEls[i].querySelector('.sv-amount').value || 0) || 0);
+      if (!b || !state.voucherTypeMap[b]) {
+        showToast('分攤第 ' + (i + 1) + ' 列：請選擇有效的簽證號科目。', 'error');
+        return;
+      }
+      if (!a || a <= 0) {
+        showToast('分攤第 ' + (i + 1) + ' 列：分攤金額必須大於 0。', 'error');
+        return;
+      }
+      splitSum += a;
+      splitItems.push({ baseCode: b, source: s, amount: a });
+    }
+    const payeeSum = payeesPayload.reduce(function (acc, p) { return acc + (Number(p.amount) || 0); }, 0);
+    if (splitSum !== payeeSum) {
+      showToast('分攤合計（$' + fmtMoney(splitSum) + '）與受款人總額（$' + fmtMoney(payeeSum) + '）不符，請調整一致後再送出！', 'error');
+      return;
+    }
+
+    if (state.isBusy) return;
+    setActionOverlay(true, '正在批次建立 ' + splitItems.length + ' 筆分攤簽付單...', '將依序配發簽付號並寫入試算表，完成後自動開啟「支出科目分攤表」。');
+    const createdVouchers = [];
+    const createdCodes = [];
+    try {
+      let lastData = null;
+      for (let i = 0; i < splitItems.length; i++) {
+        const it = splitItems[i];
+        const rowPayees = payeesPayload.map(function (p, idx) {
+          if (payeesPayload.length === 1) {
+            return Object.assign({}, p, { amount: it.amount });
+          }
+          // 多位受款人時按比例拆算並將尾差併入最後一位
+          let partAmt = Math.round((Number(p.amount) || 0) * it.amount / payeeSum);
+          if (idx === payeesPayload.length - 1) {
+            const prevSum = payeesPayload.slice(0, idx).reduce(function (s, pp) {
+              return s + Math.round((Number(pp.amount) || 0) * it.amount / payeeSum);
+            }, 0);
+            partAmt = Math.max(1, it.amount - prevSum);
+          }
+          return Object.assign({}, p, { amount: partAmt });
+        });
+
+        if (isTrialUser()) {
+          if (!state.trialBaseline) captureTrialBaseline();
+          const vt = state.voucherTypeMap[it.baseCode] || {};
+          const code = trialAllocateNextCode(it.baseCode, null);
+          const todayStr = todayIso();
+          const newV = {
+            groupKey: code, voucherCode: code, baseCode: it.baseCode,
+            code3: vt.short3 || it.baseCode.slice(-3), category: vt.category || '',
+            prefix: vt.prefix || '', summary: summary, fullPurpose: (vt.prefix || '') + summary,
+            source: it.source, method: method, creator: creator,
+            createDate: todayStr, createDateDisplay: todayStr, sendDate: '', sendDateDisplay: '', sendDateRoc: '',
+            isApproved: false, isProcuring: method === '請購中', month: '',
+            totalAmount: it.amount, sheetRows: [-1], payees: rowPayees
+          };
+          state.vouchers.unshift(newV);
+          createdVouchers.push(newV);
+          createdCodes.push(code);
+          continue;
+        }
+
+        const res = await callGasApi('createVoucher', {
+          creator: creator,
+          source: it.source,
+          method: method,
+          baseCode: it.baseCode,
+          summary: summary,
+          payees: rowPayees
+        });
+        if (!res || !res.success) {
+          showToast('第 ' + (i + 1) + ' 筆建立失敗：' + ((res && res.error) || '未知錯誤'), 'error');
+          if (lastData) applyInitialData(lastData);
+          return;
+        }
+        lastData = res.data;
+        if (lastData) applyInitialData(lastData);
+        createdCodes.push(res.voucherCode);
+        const foundV = state.vouchers.find(function (v) { return v.voucherCode === res.voucherCode; });
+        if (foundV) createdVouchers.push(foundV);
+      }
+
+      if (isTrialUser()) trialRecomputeClientState();
+      showToast('✅ 已批次建立 ' + createdCodes.length + ' 筆分攤單：' + createdCodes.join('、'), 'success');
+      resetFormToCreate({ creator: creator, source: '', method: method });
+      if (createdVouchers.length > 0) {
+        openExpenseSplitModal(createdVouchers);
+      }
+    } finally {
+      setActionOverlay(false);
+    }
+  }
+
+  function buildAdvanceLoanPrintHtml(d) {
+    const chkCross = d.chkCross ? 'v' : '&nbsp;&nbsp;';
+    const chkWire = d.chkWire ? 'v' : '&nbsp;&nbsp;';
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>預借款項申請單</title>' +
+      '<style>' +
+        '@page { size: A4 portrait; margin: 16mm 14mm; }' +
+        'body { font-family: "DFKai-SB", "標楷體", "Microsoft JhengHei", serif; color: #000; margin: 0; font-size: 13pt; }' +
+        'table { width: 100%; border-collapse: collapse; table-layout: fixed; }' +
+        '.outer { border: 2px solid #000; }' +
+        '.outer td { border: 1px solid #000; padding: 8px 10px; vertical-align: middle; line-height: 1.5; }' +
+        '.title-cell { text-align: center; border-bottom: 2px solid #000 !important; padding: 12px 8px !important; }' +
+        '.title-org { font-size: 20pt; font-weight: bold; letter-spacing: 3px; text-decoration: underline; }' +
+        '.title-main { font-size: 20pt; font-weight: bold; letter-spacing: 5px; text-decoration: underline; margin-top: 4px; }' +
+        '.lbl { text-align: center; width: 18%; font-size: 13pt; }' +
+        '.inner td { border: none !important; padding: 4px 6px !important; vertical-align: top; font-size: 12pt; }' +
+        '.sig-head td { text-align: center; font-size: 13pt; padding: 6px !important; }' +
+        '.sig-body td { height: 150px; vertical-align: top; padding: 10px !important; font-size: 12pt; }' +
+        '.no-print { text-align: center; margin: 10px 0; }' +
+        '@media print { .no-print { display: none; } }' +
+      '</style></head><body>' +
+      '<div class="no-print"><button onclick="window.print()" style="padding:8px 18px;font-size:14px;cursor:pointer;">🖨️ 立即列印 A4</button></div>' +
+      '<table class="outer">' +
+        '<tr><td colspan="6" class="title-cell"><div class="title-org">臺南市立圖書館</div><div class="title-main">預 借 款 項 申 請 單</div></td></tr>' +
+        '<tr><td class="lbl">組別</td><td colspan="5" style="text-align:center;font-size:14pt;">' + esc(d.dept) + '</td></tr>' +
+        '<tr><td class="lbl">預借<br>日期</td><td colspan="5" style="font-size:14pt;">' + esc(isoToRocFull(d.date)) + '</td></tr>' +
+        '<tr>' +
+          '<td class="lbl">科目<br>名稱</td>' +
+          '<td colspan="5" style="padding:0 !important;">' +
+            '<table class="inner"><tr>' +
+              '<td style="width:62%;border-right:1px solid #000 !important;">' +
+                '<div><b>業務計畫：</b>' + esc(d.bizPlan) + '</div>' +
+                '<div style="margin-top:8px;"><b>工作計畫：</b>' + esc(d.workPlan) + '</div>' +
+                '<div style="margin-top:8px;"><b>用 途 別：</b>' + esc(d.useCategory) + '</div>' +
+              '</td>' +
+              '<td style="width:38%;">' +
+                '<div>簽證日期：' + esc(d.voucherDate) + '</div>' +
+                '<div style="margin-top:8px;">簽 證 號：' + esc(d.voucherCode) + '</div>' +
+                '<div style="margin-top:10px;padding-left:14px;">' + chkCross + '　支票劃線</div>' +
+                '<div style="margin-top:6px;padding-left:14px;">' + chkWire + '　電匯(e企)</div>' +
+              '</td>' +
+            '</tr></table>' +
+          '</td>' +
+        '</tr>' +
+        '<tr><td class="lbl">用途</td><td colspan="5" style="height:82px;vertical-align:middle;white-space:pre-wrap;">' + esc(d.purpose) + '</td></tr>' +
+        '<tr>' +
+          '<td class="lbl">預借<br>金額</td>' +
+          '<td colspan="5" style="padding:10px 14px !important;">' +
+            '<span style="display:inline-block;width:24%;">$　' + fmtMoney(d.amount) + '</span>' +
+            '<span style="display:inline-block;width:14%;">新台幣</span>' +
+            '<span style="display:inline-block;width:48%;text-align:center;">' + esc(amountToChineseUpper(d.amount)) + '</span>' +
+            '<span style="display:inline-block;width:12%;text-align:right;">元整</span>' +
+          '</td>' +
+        '</tr>' +
+        '<tr><td class="lbl">受款人</td><td colspan="5">' + esc(d.payee) + '</td></tr>' +
+        '<tr><td class="lbl">預定轉<br>正核銷<br>日期</td><td colspan="5" style="font-size:14pt;">' + esc(isoToRocFull(d.dueDate)) + '</td></tr>' +
+        '<tr class="sig-head"><td colspan="2">預　借　單　位</td><td colspan="2">會　計　室</td><td colspan="2">機　關　長　官</td></tr>' +
+        '<tr class="sig-body">' +
+          '<td colspan="2"><div style="line-height:2.4;">預控：<br>預借承辦：<br>單位主管：</div></td>' +
+          '<td colspan="2"></td>' +
+          '<td colspan="2"></td>' +
+        '</tr>' +
+      '</table></body></html>';
+  }
+
+  function buildExpenseSplitPrintHtml(d) {
+    const activeRows = (d.rows || []).filter(function (r) {
+      return (r.planName || r.subjectName || Number(r.amount) > 0);
+    });
+    const total = activeRows.reduce(function (s, r) { return s + (Math.round(Number(r.amount) || 0)); }, 0);
+    const upper = amountToChineseUpper(total);
+    const copies = Math.max(1, Math.min(4, Number(d.copies) || 2));
+    const displayCount = Math.max(2, activeRows.length);
+    const noteHtml = esc(d.note || '').replace(/\n/g, '<br>');
+    const descHtml = esc(d.sharedDesc || '').replace(/\n/g, '<br>');
+
+    const renderSingleSlip = function () {
+      let trs = '';
+      for (let i = 0; i < displayCount; i++) {
+        const r = activeRows[i];
+        const no = r ? ('0' + (i + 1)).slice(-2) : '';
+        const plan = r ? esc(r.planName || '') : '&nbsp;';
+        const subj = r ? esc(r.subjectName || '') : '&nbsp;';
+        const amt = r ? fmtMoney(Math.round(Number(r.amount) || 0)) : '&nbsp;';
+        const desc = r ? descHtml : '&nbsp;';
+        trs += '<tr>' +
+          '<td class="c" style="width:7%;">' + no + '</td>' +
+          '<td style="width:24%;">' + plan + '</td>' +
+          '<td style="width:24%;">' + subj + '</td>' +
+          '<td class="r" style="width:12%;">' + amt + '</td>' +
+          '<td style="width:19%;">' + desc + '</td>' +
+          (i === 0 ? '<td rowspan="' + displayCount + '" style="width:14%;vertical-align:middle;line-height:1.5;font-size:10.5pt;">' + noteHtml + '</td>' : '') +
+        '</tr>';
+      }
+      return '<div class="slip">' +
+        '<div class="org">臺南市立圖書館</div>' +
+        '<div class="title">支出科目分攤表</div>' +
+        '<div class="date-row"><u>' + esc(isoToRocShort(d.printDate)) + '</u></div>' +
+        '<table class="tbl">' +
+          '<tr class="meta">' +
+            '<td colspan="3">所屬年度月份：' + esc(d.rocYear) + '年度' + esc(d.month) + '月份</td>' +
+            '<td colspan="3">總金額新台幣：　　　$' + fmtMoney(total) + '</td>' +
+          '</tr>' +
+          '<tr class="hdr">' +
+            '<td colspan="3">科目</td>' +
+            '<td rowspan="2">金額</td>' +
+            '<td rowspan="2">說明</td>' +
+            '<td rowspan="2">附註</td>' +
+          '</tr>' +
+          '<tr class="hdr"><td>編號</td><td>計畫名稱</td><td>用途別<br>科目名稱</td></tr>' +
+          trs +
+        '</table>' +
+        '<div class="sum-row">合計新台幣　　　<span>' + esc(upper) + '</span>　　　元整</div>' +
+        '<div class="sig-row"><span>填表人</span><span>覆核</span><span>主辦會計</span><span>機關長官或授權代簽人</span></div>' +
+      '</div>';
+    };
+
+    let pagesHtml = '';
+    for (let i = 0; i < copies; i += 2) {
+      pagesHtml += '<div class="page">' + renderSingleSlip() + (i + 1 < copies ? renderSingleSlip() : '') + '</div>';
+    }
+
+    return '<!DOCTYPE html><html><head><meta charset="utf-8"><title>支出科目分攤表</title>' +
+      '<style>' +
+        '@page { size: A4 portrait; margin: 10mm 12mm; }' +
+        'body { font-family: "DFKai-SB", "標楷體", "Microsoft JhengHei", serif; color: #000; margin: 0; font-size: 11pt; }' +
+        '.page { page-break-after: always; }' +
+        '.page:last-child { page-break-after: auto; }' +
+        '.slip { margin-bottom: 14mm; page-break-inside: avoid; }' +
+        '.org, .title { text-align: center; font-size: 15pt; font-weight: bold; letter-spacing: 2px; line-height: 1.3; }' +
+        '.date-row { text-align: right; font-size: 12pt; margin-bottom: 2px; letter-spacing: 1px; }' +
+        '.tbl { width: 100%; border-collapse: collapse; border: 1.5px solid #000; table-layout: fixed; }' +
+        '.tbl td { border: 1px solid #000; padding: 5px 6px; vertical-align: middle; word-break: break-word; line-height: 1.35; }' +
+        '.meta td { font-size: 11.5pt; padding: 4px 8px; }' +
+        '.hdr td { text-align: center; font-size: 11pt; padding: 4px; }' +
+        '.c { text-align: center; } .r { text-align: right; padding-right: 8px !important; }' +
+        '.sum-row { text-align: center; font-size: 11.5pt; margin-top: 6px; }' +
+        '.sig-row { display: flex; justify-content: space-between; margin-top: 10px; font-size: 11.5pt; padding: 0 6px; }' +
+        '.no-print { text-align: center; margin: 10px 0; }' +
+        '@media print { .no-print { display: none; } }' +
+      '</style></head><body>' +
+      '<div class="no-print"><button onclick="window.print()" style="padding:8px 18px;font-size:14px;cursor:pointer;">🖨️ 立即列印 A4</button></div>' +
+      pagesHtml + '</body></html>';
+  }
+
+  function updateAdvanceLoanUpper() {
+    const el = document.getElementById('al_amountUpper');
+    const val = Number((document.getElementById('al_amount').value || 0)) || 0;
+    if (el) el.textContent = amountToChineseUpper(val);
+  }
+
+  function openAdvanceLoanModal(voucher) {
+    const tIso = todayIso();
+    const dept = (state.activeContext && state.activeContext.dept) || state.activeDept || '推廣組';
+    const dEl = document.getElementById('al_date');
+    const dueEl = document.getElementById('al_dueDate');
+    document.getElementById('al_dept').value = dept;
+    dEl.value = tIso;
+    dueEl.value = addDaysToIso(tIso, 30);
+    document.getElementById('al_bizPlan').value = '教育科學文化支出-文化支出-文化業務-圖書館業務';
+    document.getElementById('al_chkCross').checked = true;
+    document.getElementById('al_chkWire').checked = true;
+
+    if (voucher) {
+      const vt = (voucher.baseCode && state.voucherTypeMap[voucher.baseCode]) || (voucher.code3 && state.voucherTypeMap[voucher.code3]) || null;
+      const firstPayee = (voucher.payees && voucher.payees[0]) || {};
+      const payeeText = (firstPayee.hasProfile === '中華郵政股份有限公司臺南郵局')
+        ? '中華郵政股份有限公司臺南郵局'
+        : (firstPayee.payeeName || firstPayee.hasProfile || '');
+      document.getElementById('al_workPlan').value = voucher.source || '';
+      document.getElementById('al_useCategory').value = (vt && (vt.category || vt.prefix)) || voucher.category || '';
+      document.getElementById('al_voucherDate').value = isoToRocDot(voucher.createDate || tIso);
+      document.getElementById('al_voucherCode').value = voucher.voucherCode || '';
+      document.getElementById('al_purpose').value = voucher.summary || '';
+      document.getElementById('al_amount').value = Math.round(Number(voucher.totalAmount) || 0);
+      document.getElementById('al_payee').value = payeeText;
+    } else {
+      document.getElementById('al_workPlan').value = '';
+      document.getElementById('al_useCategory').value = '';
+      document.getElementById('al_voucherDate').value = isoToRocDot(tIso);
+      document.getElementById('al_voucherCode').value = '';
+      document.getElementById('al_purpose').value = '';
+      document.getElementById('al_amount').value = '';
+      document.getElementById('al_payee').value = '';
+    }
+    updateAdvanceLoanUpper();
+    openModal('advanceLoanModal');
+  }
+
+  function readAdvanceLoanFormData() {
+    return {
+      formType: 'advance-loan',
+      dept: (document.getElementById('al_dept').value || '').trim(),
+      date: document.getElementById('al_date').value || todayIso(),
+      dueDate: document.getElementById('al_dueDate').value || '',
+      bizPlan: (document.getElementById('al_bizPlan').value || '').trim(),
+      workPlan: (document.getElementById('al_workPlan').value || '').trim(),
+      useCategory: (document.getElementById('al_useCategory').value || '').trim(),
+      voucherDate: (document.getElementById('al_voucherDate').value || '').trim(),
+      voucherCode: (document.getElementById('al_voucherCode').value || '').trim(),
+      chkCross: Boolean(document.getElementById('al_chkCross').checked),
+      chkWire: Boolean(document.getElementById('al_chkWire').checked),
+      purpose: (document.getElementById('al_purpose').value || '').trim(),
+      amount: Math.round(Number(document.getElementById('al_amount').value || 0) || 0),
+      payee: (document.getElementById('al_payee').value || '').trim()
+    };
+  }
+
+  function resolveExpenseSplitRowFromVoucher(v) {
+    const vt = (v.baseCode && state.voucherTypeMap[v.baseCode]) || (v.code3 && state.voucherTypeMap[v.code3]) || null;
+    const pfx = (vt && vt.prefix) ? vt.prefix.replace(/[\-－]+$/, '') : (v.prefix ? v.prefix.replace(/[\-－]+$/, '') : '');
+    const c3 = v.code3 || (v.baseCode ? v.baseCode.slice(-3) : '');
+    return {
+      planName: v.source || (pfx ? pfx.split('-')[0] : ''),
+      subjectName: (pfx || v.category || '') + (c3 ? ' (' + c3 + ')' : ''),
+      amount: Math.round(Number(v.totalAmount) || 0)
+    };
+  }
+
+  function updateExpenseSplitTotal() {
+    const el = document.getElementById('es_totalSummary');
+    if (!el) return;
+    let sum = 0;
+    document.querySelectorAll('#es_rowsContainer .es-amount').forEach(function (inp) {
+      sum += Math.round(Number(inp.value || 0) || 0);
+    });
+    el.textContent = '總金額：$' + fmtMoney(sum) + ' ｜ 大寫：' + amountToChineseUpper(sum) + ' 元整';
+  }
+
+  function addExpenseSplitRow(item) {
+    const container = document.getElementById('es_rowsContainer');
+    if (!container) return;
+    if (container.querySelectorAll('.es-row').length >= 4) {
+      showToast('支出科目分攤表最多 4 列。', 'error');
+      return;
+    }
+    const row = document.createElement('div');
+    row.className = 'es-row grid grid-cols-12 gap-2 items-center bg-white border border-slate-200 rounded-lg p-2';
+    const d = item || {};
+    row.innerHTML =
+      '<div class="col-span-12 sm:col-span-4"><input type="text" class="form-input text-xs es-plan" placeholder="計畫名稱" value="' + esc(d.planName || '') + '" /></div>' +
+      '<div class="col-span-12 sm:col-span-5"><input type="text" class="form-input text-xs es-subj" placeholder="用途別科目名稱 (例如：115年多元-一般事務費 (227))" value="' + esc(d.subjectName || '') + '" /></div>' +
+      '<div class="col-span-10 sm:col-span-2"><input type="number" class="form-input text-xs font-mono es-amount" placeholder="金額" value="' + (Number(d.amount) > 0 ? Math.round(Number(d.amount)) : '') + '" /></div>' +
+      '<div class="col-span-2 sm:col-span-1 text-center"><button type="button" class="es-del-btn text-red-600 hover:bg-red-50 rounded px-1.5 py-1 text-xs font-bold">✕</button></div>';
+    row.querySelector('.es-amount').addEventListener('input', updateExpenseSplitTotal);
+    row.querySelector('.es-del-btn').addEventListener('click', function () {
+      row.remove();
+      updateExpenseSplitTotal();
+    });
+    container.appendChild(row);
+    updateExpenseSplitTotal();
+  }
+
+  function populateExpenseSplitVoucherSelect() {
+    const sel = document.getElementById('es_voucherSelect');
+    if (!sel) return;
+    const kw = normText((document.getElementById('es_voucherSearch') && document.getElementById('es_voucherSearch').value) || '');
+    const list = (state.vouchers || []).filter(function (v) {
+      if (v.isBlankSlot) return false;
+      if (!kw) return true;
+      return normText(v.voucherCode + ' ' + v.summary + ' ' + v.source).indexOf(kw) !== -1;
+    }).slice(0, 80);
+    sel.innerHTML = '<option value="">-- 選擇要加入的簽付單 --</option>' +
+      list.map(function (v) {
+        return '<option value="' + esc(v.voucherCode || v.groupKey) + '">' + esc((v.voucherCode || '') + '｜$' + fmtMoney(v.totalAmount) + '｜' + (v.summary || '').slice(0, 26)) + '</option>';
+      }).join('');
+  }
+
+  function openExpenseSplitModal(initialVouchers) {
+    const tIso = todayIso();
+    const m = tIso.match(/^(\d{4})-(\d{2})-/);
+    document.getElementById('es_printDate').value = tIso;
+    document.getElementById('es_rocYear').value = m ? String(Number(m[1]) - 1911) : '115';
+    document.getElementById('es_month').value = m ? String(Number(m[2])) : '1';
+    document.getElementById('es_copies').value = '2';
+    document.getElementById('es_note').value = '原始憑證一張黏於\n支出憑證簿\n第　　冊\n第　　號';
+    const container = document.getElementById('es_rowsContainer');
+    container.innerHTML = '';
+
+    const list = Array.isArray(initialVouchers) ? initialVouchers : [];
+    if (list.length > 0) {
+      document.getElementById('es_sharedDesc').value = list[0].summary || '';
+      list.slice(0, 4).forEach(function (v) {
+        addExpenseSplitRow(resolveExpenseSplitRowFromVoucher(v));
+      });
+    } else {
+      document.getElementById('es_sharedDesc').value = '';
+      addExpenseSplitRow({});
+      addExpenseSplitRow({});
+    }
+    populateExpenseSplitVoucherSelect();
+    openModal('expenseSplitModal');
+  }
+
+  function readExpenseSplitFormData() {
+    const rows = Array.from(document.querySelectorAll('#es_rowsContainer .es-row')).map(function (r) {
+      return {
+        planName: (r.querySelector('.es-plan').value || '').trim(),
+        subjectName: (r.querySelector('.es-subj').value || '').trim(),
+        amount: Math.round(Number(r.querySelector('.es-amount').value || 0) || 0)
+      };
+    });
+    return {
+      formType: 'expense-split',
+      printDate: document.getElementById('es_printDate').value || todayIso(),
+      rocYear: (document.getElementById('es_rocYear').value || '').trim(),
+      month: (document.getElementById('es_month').value || '').trim(),
+      copies: Number(document.getElementById('es_copies').value || 2),
+      sharedDesc: (document.getElementById('es_sharedDesc').value || '').trim(),
+      note: (document.getElementById('es_note').value || '').trim(),
+      rows: rows
+    };
+  }
+
+  // =========================================================================
   // --- 🧾 列扣所得 Google 表單整合（經由小工具 V5.12+ 背景靜默送出） ---
   // =========================================================================
   const TAX_FORM_VIEW_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSexK5hCw16yR6ND_1gW58-204t5ZyeXceeXb88QMFkXbdBq5w/viewform';
@@ -6995,6 +7599,161 @@
       if (ae && ae.tagName === 'INPUT' && ae.type === 'number') ae.blur();
     }, { passive: true });
     initExtBridge();
+    // 跨科目分攤模式綁定
+    const splitChk = document.getElementById('f_splitModeChk');
+    if (splitChk) {
+      splitChk.addEventListener('change', function () {
+        const box = document.getElementById('splitVoucherBox');
+        if (box) box.classList.toggle('hidden', !splitChk.checked);
+        if (splitChk.checked) initSplitVoucherRows();
+      });
+    }
+    const addSplitBtn = document.getElementById('addSplitVoucherRowBtn');
+    if (addSplitBtn) {
+      addSplitBtn.addEventListener('click', function () {
+        const container = document.getElementById('splitVoucherRows');
+        if (!container) return;
+        if (container.querySelectorAll('.split-voucher-row').length >= 4) {
+          showToast('跨科目分攤一次最多 4 個科目。', 'error');
+          return;
+        }
+        const curSrc = (document.getElementById('f_source').value || '').trim();
+        const tmp = document.createElement('div');
+        tmp.innerHTML = buildSplitVoucherRowHtml('', curSrc, '');
+        const newRow = tmp.firstElementChild;
+        container.appendChild(newRow);
+        bindSplitRowEvents(newRow);
+        updateSplitVoucherSummary();
+      });
+    }
+    const payeesContainerEl = document.getElementById('payeesContainer');
+    if (payeesContainerEl) {
+      payeesContainerEl.addEventListener('input', function (ev) {
+        if (ev.target && ev.target.classList && ev.target.classList.contains('py-amount')) {
+          updateSplitVoucherSummary();
+        }
+      });
+    }
+    // 預借款項申請單綁定
+    const alDateEl = document.getElementById('al_date');
+    if (alDateEl) {
+      alDateEl.addEventListener('change', function () {
+        if (alDateEl.value) document.getElementById('al_dueDate').value = addDaysToIso(alDateEl.value, 30);
+      });
+    }
+    const alAmtEl = document.getElementById('al_amount');
+    if (alAmtEl) alAmtEl.addEventListener('input', updateAdvanceLoanUpper);
+    const alPrintBtn = document.getElementById('al_printBtn');
+    if (alPrintBtn) {
+      alPrintBtn.addEventListener('click', function () {
+        openPrintWindowWithHtml(buildAdvanceLoanPrintHtml(readAdvanceLoanFormData()));
+      });
+    }
+    const alSaveBtn = document.getElementById('al_saveJsonBtn');
+    if (alSaveBtn) {
+      alSaveBtn.addEventListener('click', function () {
+        const d = readAdvanceLoanFormData();
+        downloadJsonDraft('預借款項申請單_' + (d.voucherCode || d.date) + '.json', d);
+      });
+    }
+    const alLoadBtn = document.getElementById('al_loadJsonBtn');
+    const alLoadInp = document.getElementById('al_loadJsonInput');
+    if (alLoadBtn && alLoadInp) {
+      alLoadBtn.addEventListener('click', function () { alLoadInp.click(); });
+      alLoadInp.addEventListener('change', function (e) {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = function () {
+          try {
+            const d = JSON.parse(String(reader.result || '{}'));
+            document.getElementById('al_dept').value = d.dept || '';
+            document.getElementById('al_date').value = d.date || todayIso();
+            document.getElementById('al_dueDate').value = d.dueDate || addDaysToIso(todayIso(), 30);
+            document.getElementById('al_bizPlan').value = d.bizPlan || '';
+            document.getElementById('al_workPlan').value = d.workPlan || '';
+            document.getElementById('al_useCategory').value = d.useCategory || '';
+            document.getElementById('al_voucherDate').value = d.voucherDate || '';
+            document.getElementById('al_voucherCode').value = d.voucherCode || '';
+            document.getElementById('al_chkCross').checked = d.chkCross !== false;
+            document.getElementById('al_chkWire').checked = d.chkWire !== false;
+            document.getElementById('al_purpose').value = d.purpose || '';
+            document.getElementById('al_amount').value = d.amount || '';
+            document.getElementById('al_payee').value = d.payee || '';
+            updateAdvanceLoanUpper();
+            showToast('已載入預借申請單草稿！', 'success');
+          } catch (err) {
+            showToast('草稿讀取失敗：' + err.message, 'error');
+          }
+          e.target.value = '';
+        };
+        reader.readAsText(f);
+      });
+    }
+    // 支出科目分攤表綁定
+    const openEsBtn = document.getElementById('openExpenseSplitFromRecordsBtn');
+    if (openEsBtn) openEsBtn.addEventListener('click', function () { openExpenseSplitModal([]); });
+    const esSearchEl = document.getElementById('es_voucherSearch');
+    if (esSearchEl) esSearchEl.addEventListener('input', populateExpenseSplitVoucherSelect);
+    const esAddVBtn = document.getElementById('es_addVoucherBtn');
+    if (esAddVBtn) {
+      esAddVBtn.addEventListener('click', function () {
+        const key = (document.getElementById('es_voucherSelect').value || '').trim();
+        if (!key) return;
+        const v = (state.vouchers || []).find(function (x) { return x.voucherCode === key || x.groupKey === key; });
+        if (!v) return;
+        if (!document.getElementById('es_sharedDesc').value.trim()) {
+          document.getElementById('es_sharedDesc').value = v.summary || '';
+        }
+        addExpenseSplitRow(resolveExpenseSplitRowFromVoucher(v));
+      });
+    }
+    const esAddRowBtn = document.getElementById('es_addRowBtn');
+    if (esAddRowBtn) esAddRowBtn.addEventListener('click', function () { addExpenseSplitRow({}); });
+    const esPrintBtn = document.getElementById('es_printBtn');
+    if (esPrintBtn) {
+      esPrintBtn.addEventListener('click', function () {
+        openPrintWindowWithHtml(buildExpenseSplitPrintHtml(readExpenseSplitFormData()));
+      });
+    }
+    const esSaveBtn = document.getElementById('es_saveJsonBtn');
+    if (esSaveBtn) {
+      esSaveBtn.addEventListener('click', function () {
+        const d = readExpenseSplitFormData();
+        downloadJsonDraft('支出科目分攤表_' + d.printDate + '.json', d);
+      });
+    }
+    const esLoadBtn = document.getElementById('es_loadJsonBtn');
+    const esLoadInp = document.getElementById('es_loadJsonInput');
+    if (esLoadBtn && esLoadInp) {
+      esLoadBtn.addEventListener('click', function () { esLoadInp.click(); });
+      esLoadInp.addEventListener('change', function (e) {
+        const f = e.target.files && e.target.files[0];
+        if (!f) return;
+        const reader = new FileReader();
+        reader.onload = function () {
+          try {
+            const d = JSON.parse(String(reader.result || '{}'));
+            document.getElementById('es_printDate').value = d.printDate || todayIso();
+            document.getElementById('es_rocYear').value = d.rocYear || '115';
+            document.getElementById('es_month').value = String(d.month || 1);
+            document.getElementById('es_copies').value = String(d.copies || 2);
+            document.getElementById('es_sharedDesc').value = d.sharedDesc || '';
+            document.getElementById('es_note').value = d.note || '';
+            const c = document.getElementById('es_rowsContainer');
+            c.innerHTML = '';
+            (Array.isArray(d.rows) ? d.rows : []).forEach(addExpenseSplitRow);
+            if (c.querySelectorAll('.es-row').length === 0) addExpenseSplitRow({});
+            updateExpenseSplitTotal();
+            showToast('已載入支出科目分攤表草稿！', 'success');
+          } catch (err) {
+            showToast('草稿讀取失敗：' + err.message, 'error');
+          }
+          e.target.value = '';
+        };
+        reader.readAsText(f);
+      });
+    }
     const openTaxBtn = document.getElementById('openTaxFormFromVoucherBtn');
     if (openTaxBtn) openTaxBtn.addEventListener('click', function () { openTaxWithholdingModal(null); });
     const taxCatSel = document.getElementById('taxCategorySelect');

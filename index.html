@@ -674,6 +674,21 @@
                     <div id="manualVoucherCodePreview" class="text-[11px] text-purple-700">勾選後送出時將改用上方指定號碼（仍會自動檢查不可重複）</div>
                   </div>
                 </div>
+                <!-- 跨科目分攤模式（同張單據拆 2～4 個簽證號一次建單，並自動產生支出科目分攤表） -->
+                <div id="splitVoucherToggleWrap" class="mt-2 p-2.5 rounded-lg bg-teal-50/70 border border-teal-200 space-y-2">
+                  <label class="inline-flex items-center gap-2 text-xs font-semibold text-teal-900 cursor-pointer select-none">
+                    <input type="checkbox" id="f_splitModeChk" class="w-4 h-4 rounded border-teal-400 text-teal-600" />
+                    <span>📊 跨科目分攤模式（一次建立 2～4 筆分攤簽付單，送出後自動帶出「支出科目分攤表」）</span>
+                  </label>
+                  <div id="splitVoucherBox" class="hidden space-y-2 pt-1 border-t border-teal-200">
+                    <div class="text-[11px] text-teal-800">共用「動支方式、摘要（說明）、受款人資訊」，僅各別指定簽證號、經費來源與分攤金額。送出時各筆分攤金額加總須等於下方受款人總額。</div>
+                    <div id="splitVoucherRows" class="space-y-2"></div>
+                    <div class="flex flex-wrap items-center justify-between gap-2 pt-1">
+                      <button type="button" id="addSplitVoucherRowBtn" class="px-2.5 py-1 rounded bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold">＋ 新增分攤科目</button>
+                      <div id="splitVoucherSummaryBar" class="text-xs font-semibold text-teal-900">分攤合計：$0</div>
+                    </div>
+                  </div>
+                </div>
               </div>
 
               <!-- 摘要 / 用途說明 (H欄) -->
@@ -784,7 +799,8 @@
             <div>
               符合條件共 <strong id="recSummaryCount" class="text-slate-900">0</strong> 張動支單（<strong id="recSummaryRowCount">0</strong> 筆受款明細），合計金額 <strong id="recSummaryAmount" class="text-blue-700">NT$ 0</strong>
             </div>
-            <div class="flex items-center gap-2">
+            <div class="flex flex-wrap items-center gap-2">
+              <button type="button" id="openExpenseSplitFromRecordsBtn" class="px-2.5 py-1 rounded bg-teal-50 text-teal-800 hover:bg-teal-100 font-semibold border border-teal-200">📊 支出科目分攤表</button>
               <button type="button" id="filterMyRecordsQuickBtn" class="px-2.5 py-1 rounded bg-blue-50 text-blue-700 hover:bg-blue-100 font-semibold">🙋 僅看本人建立</button>
               <button type="button" id="exportCsvBtn" class="px-2.5 py-1 rounded bg-emerald-50 text-emerald-700 hover:bg-emerald-100 font-semibold border border-emerald-200">📥 匯出篩選結果 CSV</button>
             </div>
@@ -1498,6 +1514,171 @@
           <button type="button" id="taxSubmitSilentBtn" class="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white text-xs sm:text-sm font-bold shadow-sm">
             🚀 一鍵背景自動送出（免開表單）
           </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal K：💰 預借款項申請單（A4 列印） (#advanceLoanModal) -->
+  <div id="advanceLoanModal" class="modal-backdrop">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-3xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 border-b border-blue-200 bg-blue-50 flex items-center justify-between gap-3">
+        <div>
+          <h3 class="text-lg font-bold text-blue-950">📄 預借款項申請單（A4 列印）</h3>
+          <p class="text-xs text-blue-800 mt-0.5">已由簽付單自動帶入欄位，微調確認後可直接開啟 A4 滿版列印或存為草稿檔。</p>
+        </div>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="advanceLoanModal">&times;</button>
+      </div>
+      <div class="p-5 overflow-y-auto flex-1 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label for="al_dept" class="form-label text-xs">組別</label>
+            <input type="text" id="al_dept" class="form-input text-sm" placeholder="推廣組" />
+          </div>
+          <div>
+            <label for="al_date" class="form-label text-xs">預借日期</label>
+            <input type="date" id="al_date" class="form-input text-sm" />
+          </div>
+          <div>
+            <label for="al_dueDate" class="form-label text-xs">預定轉正核銷日期（預設 +30 天）</label>
+            <input type="date" id="al_dueDate" class="form-input text-sm" />
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3">
+          <div class="space-y-2">
+            <div>
+              <label for="al_bizPlan" class="form-label text-xs">業務計畫</label>
+              <input type="text" id="al_bizPlan" class="form-input text-xs" value="教育科學文化支出-文化支出-文化業務-圖書館業務" />
+            </div>
+            <div>
+              <label for="al_workPlan" class="form-label text-xs">工作計畫</label>
+              <input type="text" id="al_workPlan" class="form-input text-xs" placeholder="例如：115年「創客空間」營運計畫" />
+            </div>
+            <div>
+              <label for="al_useCategory" class="form-label text-xs">用途別</label>
+              <input type="text" id="al_useCategory" class="form-input text-xs" placeholder="例如：研習班活動經費" />
+            </div>
+          </div>
+          <div class="space-y-2">
+            <div>
+              <label for="al_voucherDate" class="form-label text-xs">簽證日期</label>
+              <input type="text" id="al_voucherDate" class="form-input text-xs" placeholder="例如：115.12.31" />
+            </div>
+            <div>
+              <label for="al_voucherCode" class="form-label text-xs">簽證號（18 碼）</label>
+              <input type="text" id="al_voucherCode" class="form-input text-xs font-mono" placeholder="553-115-0000127001" />
+            </div>
+            <div class="flex items-center gap-4 pt-2 text-xs font-semibold text-slate-700">
+              <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="al_chkCross" class="w-4 h-4 rounded" checked /><span>支票劃線</span></label>
+              <label class="inline-flex items-center gap-1.5 cursor-pointer"><input type="checkbox" id="al_chkWire" class="w-4 h-4 rounded" checked /><span>電匯(e企)</span></label>
+            </div>
+          </div>
+        </div>
+        <div>
+          <label for="al_purpose" class="form-label text-xs">用途（完整事由說明）</label>
+          <textarea id="al_purpose" rows="2" class="form-input text-sm" placeholder="請輸入預借用途與課程／活動說明..."></textarea>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="al_amount" class="form-label text-xs">預借金額（元）</label>
+            <input type="number" id="al_amount" class="form-input text-sm font-mono" />
+            <div class="text-[11px] text-blue-800 mt-1">國字大寫：<strong id="al_amountUpper">零</strong> 元整</div>
+          </div>
+          <div>
+            <label for="al_payee" class="form-label text-xs">受款人</label>
+            <input type="text" id="al_payee" class="form-input text-sm" placeholder="中華郵政股份有限公司臺南郵局" />
+          </div>
+        </div>
+      </div>
+      <div class="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <button type="button" id="al_saveJsonBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold">💾 儲存草稿</button>
+          <button type="button" id="al_loadJsonBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold">📂 載入草稿</button>
+          <input type="file" id="al_loadJsonInput" accept=".json,application/json" class="hidden" />
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" class="close-modal-btn px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold" data-close="advanceLoanModal">關閉</button>
+          <button type="button" id="al_printBtn" class="px-5 py-2 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs sm:text-sm font-bold shadow-sm">🖨️ 列印 A4 預借申請單</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Modal L：📊 支出科目分攤表（A4 一頁兩聯列印） (#expenseSplitModal) -->
+  <div id="expenseSplitModal" class="modal-backdrop">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 border-b border-teal-200 bg-teal-50 flex items-center justify-between gap-3">
+        <div>
+          <h3 class="text-lg font-bold text-teal-950">📊 支出科目分攤表（A4 一頁兩聯）</h3>
+          <p class="text-xs text-teal-800 mt-0.5">各分攤列共用同一欄「說明」文字；預設一頁上下兩聯列印，可自由從簽付單挑選或手動增減。</p>
+        </div>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="expenseSplitModal">&times;</button>
+      </div>
+      <div class="p-5 overflow-y-auto flex-1 space-y-3">
+        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
+          <div class="text-xs font-bold text-slate-700">快速加入既有簽付單</div>
+          <div class="flex flex-wrap gap-2">
+            <input type="text" id="es_voucherSearch" class="form-input text-xs flex-1 min-w-[140px]" placeholder="搜尋簽付號／摘要／受款人..." />
+            <select id="es_voucherSelect" class="form-select text-xs flex-[2] min-w-[220px]"></select>
+            <button type="button" id="es_addVoucherBtn" class="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold whitespace-nowrap">＋ 加入此單</button>
+          </div>
+        </div>
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div>
+            <label for="es_printDate" class="form-label text-xs">表單日期</label>
+            <input type="date" id="es_printDate" class="form-input text-xs" />
+          </div>
+          <div>
+            <label for="es_rocYear" class="form-label text-xs">所屬民國年度</label>
+            <input type="text" id="es_rocYear" class="form-input text-xs" placeholder="115" />
+          </div>
+          <div>
+            <label for="es_month" class="form-label text-xs">所屬月份</label>
+            <select id="es_month" class="form-select text-xs">
+              <option value="1">1月</option><option value="2">2月</option><option value="3">3月</option><option value="4">4月</option>
+              <option value="5">5月</option><option value="6">6月</option><option value="7">7月</option><option value="8">8月</option>
+              <option value="9">9月</option><option value="10">10月</option><option value="11">11月</option><option value="12">12月</option>
+            </select>
+          </div>
+          <div>
+            <label for="es_copies" class="form-label text-xs">列印聯數</label>
+            <select id="es_copies" class="form-select text-xs">
+              <option value="2" selected>2 份（A4 一頁兩聯）</option>
+              <option value="1">1 份（A4 半頁單聯）</option>
+              <option value="3">3 份（自動分 2 頁）</option>
+              <option value="4">4 份（2 頁各兩聯）</option>
+            </select>
+          </div>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div class="sm:col-span-2">
+            <label for="es_sharedDesc" class="form-label text-xs">共用說明（所有分攤列皆套用此文字）</label>
+            <textarea id="es_sharedDesc" rows="2" class="form-input text-xs" placeholder="例如：創客空間吹塵機/3D列印筆等上課用品"></textarea>
+          </div>
+          <div>
+            <label for="es_note" class="form-label text-xs">附註（右側合併欄）</label>
+            <textarea id="es_note" rows="2" class="form-input text-xs">原始憑證一張黏於
+支出憑證簿
+第　　冊
+第　　號</textarea>
+          </div>
+        </div>
+        <div class="flex items-center justify-between pt-1">
+          <span class="text-xs font-bold text-slate-700">分攤科目明細（最多 4 列）</span>
+          <button type="button" id="es_addRowBtn" class="px-2.5 py-1 rounded bg-teal-100 hover:bg-teal-200 text-teal-900 text-xs font-bold">＋ 新增空白科目列</button>
+        </div>
+        <div id="es_rowsContainer" class="space-y-2"></div>
+        <div id="es_totalSummary" class="p-3 rounded-lg bg-teal-50 border border-teal-200 text-xs font-bold text-teal-950">總金額：$0 ｜ 大寫：零 元整</div>
+      </div>
+      <div class="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2">
+          <button type="button" id="es_saveJsonBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold">💾 儲存草稿</button>
+          <button type="button" id="es_loadJsonBtn" class="px-3 py-1.5 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold">📂 載入草稿</button>
+          <input type="file" id="es_loadJsonInput" accept=".json,application/json" class="hidden" />
+        </div>
+        <div class="flex items-center gap-2">
+          <button type="button" class="close-modal-btn px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold" data-close="expenseSplitModal">關閉</button>
+          <button type="button" id="es_printBtn" class="px-5 py-2 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs sm:text-sm font-bold shadow-sm">🖨️ 列印 A4 支出科目分攤表</button>
         </div>
       </div>
     </div>
