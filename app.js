@@ -134,6 +134,7 @@
     internalTransfers: [],
     tempPayees: [],
     addSubMode: 'SINGLE',
+    extBridge: { ready: false, version: '' },
     currentTransferProject: null,
     budgetOverview: null,
     spreadsheetId: '13MdWvpfXDd37HEJHHaVF4CuufxObimVmmk7o-BedYLI',
@@ -3974,10 +3975,19 @@
 
     footer.innerHTML =
       leftBtns +
-      '<div class="flex gap-2">' +
+      '<div class="flex flex-wrap gap-2">' +
+        '<button type="button" id="modalTaxFormBtn" class="px-3.5 py-1.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 text-xs font-bold">🧾 列扣所得</button>' +
         '<button type="button" id="modalCloneBtn" class="px-3.5 py-1.5 rounded-lg border border-emerald-600 text-emerald-700 hover:bg-emerald-50 text-xs font-bold">📋 複製為新單</button>' +
         '<button type="button" id="modalPrintBtn" class="px-4 py-1.5 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold shadow-sm">🖨️ 動支單預覽 / 列印</button>' +
       '</div>';
+
+    const modalTaxFormBtnEl = document.getElementById('modalTaxFormBtn');
+    if (modalTaxFormBtnEl) {
+      modalTaxFormBtnEl.onclick = function () {
+        closeModal('detailModal');
+        openTaxWithholdingModal(voucher);
+      };
+    }
 
     const modalEditBtnEl = document.getElementById('modalEditBtn');
     if (modalEditBtnEl) {
@@ -6624,6 +6634,358 @@
   }
 
   // =========================================================================
+  // --- 🧾 列扣所得 Google 表單整合（經由小工具 V5.12+ 背景靜默送出） ---
+  // =========================================================================
+  const TAX_FORM_VIEW_URL = 'https://docs.google.com/forms/d/e/1FAIpQLSexK5hCw16yR6ND_1gW58-204t5ZyeXceeXb88QMFkXbdBq5w/viewform';
+  const extPendingTaxRequests = {};
+  let extBridgeInitialized = false;
+
+  function updateTaxExtStatusUi() {
+    const badge = document.getElementById('taxExtStatusBadge');
+    const silentBtn = document.getElementById('taxSubmitSilentBtn');
+    const ready = Boolean(state.extBridge && state.extBridge.ready);
+    const ver = (state.extBridge && state.extBridge.version) || '';
+    if (badge) {
+      if (ready) {
+        badge.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-emerald-800 border border-emerald-300';
+        badge.textContent = '✅ 已連線南市圖小工具' + (ver ? ' v' + ver : '') + '（可免開網頁背景送出）';
+      } else {
+        badge.className = 'px-2 py-0.5 rounded-full text-[11px] font-semibold bg-amber-100 text-amber-900 border border-amber-300';
+        badge.textContent = '⚠️ 未偵測到小工具 v5.12+（請改點「開啟預填表單」）';
+      }
+    }
+    if (silentBtn) {
+      silentBtn.disabled = !ready;
+      silentBtn.title = ready ? '透過小工具共用 Google 登入狀態直接背景送出' : '請安裝／更新並重新載入南市圖小工具 v5.12 以上版本';
+    }
+  }
+
+  function initExtBridge() {
+    if (extBridgeInitialized) return;
+    extBridgeInitialized = true;
+    window.addEventListener('message', function (e) {
+      if (e.source !== window || !e.data || e.data.source !== 'TNML_EXT') return;
+      if (e.data.type === 'TNML_EXT_READY') {
+        state.extBridge = { ready: true, version: String(e.data.version || '') };
+        updateTaxExtStatusUi();
+      } else if (e.data.type === 'TNML_SUBMIT_TAX_FORM_RESULT') {
+        const reqId = e.data.requestId;
+        const pending = extPendingTaxRequests[reqId];
+        if (pending) {
+          clearTimeout(pending.timer);
+          delete extPendingTaxRequests[reqId];
+          pending.resolve(e.data.result || { success: false, error: '無回應' });
+        }
+      }
+    });
+    pingExtBridge();
+  }
+
+  function pingExtBridge() {
+    try {
+      window.postMessage({ source: 'TNML_WEB', type: 'TNML_EXT_PING' }, '*');
+    } catch (e) {}
+  }
+
+  function callExtSubmitTaxForm(payload) {
+    return new Promise(function (resolve) {
+      const reqId = 'tax_' + Date.now() + '_' + Math.random().toString(36).slice(2, 8);
+      const timer = setTimeout(function () {
+        if (extPendingTaxRequests[reqId]) {
+          delete extPendingTaxRequests[reqId];
+          resolve({ success: false, error: '小工具連線逾時，請確認 Chrome 已安裝 v5.12+ 並重新整理本頁。' });
+        }
+      }, 25000);
+      extPendingTaxRequests[reqId] = { resolve: resolve, timer: timer };
+      window.postMessage({
+        source: 'TNML_WEB',
+        type: 'TNML_SUBMIT_TAX_FORM',
+        requestId: reqId,
+        payload: payload
+      }, '*');
+    });
+  }
+
+  function parseTaxMonthLabel(voucherOrNull) {
+    if (voucherOrNull) {
+      const mStr = String(voucherOrNull.month || '').trim();
+      const m1 = mStr.match(/(\d{1,2})/);
+      if (m1) {
+        const n = parseInt(m1[1], 10);
+        if (n >= 1 && n <= 12) return n + '月';
+      }
+      const dStr = String(voucherOrNull.sendDate || voucherOrNull.createDate || '').trim();
+      const m2 = dStr.match(/^\d{4}-(\d{2})-/);
+      if (m2) {
+        const n = parseInt(m2[1], 10);
+        if (n >= 1 && n <= 12) return n + '月';
+      }
+    }
+    return (new Date().getMonth() + 1) + '月';
+  }
+
+  function collectTaxDraftFromVoucherForm() {
+    const summaryEl = document.getElementById('f_summary');
+    const summary = summaryEl ? summaryEl.value.trim() : '';
+    const baseCodeEl = document.getElementById('f_voucherBaseCode');
+    const baseCode = baseCodeEl ? baseCodeEl.value.trim() : '';
+    const vt = baseCode ? state.voucherTypeMap[baseCode] : null;
+    const cards = document.querySelectorAll('#payeesContainer .payee-card');
+    const payees = [];
+    cards.forEach(function (c) {
+      const nameEl = c.querySelector('.py-name');
+      const amtEl = c.querySelector('.py-amount');
+      const taxEl = c.querySelector('.py-taxid');
+      const phoneEl = c.querySelector('.py-phone');
+      const addrEl = c.querySelector('.py-address');
+      payees.push({
+        payeeName: nameEl ? nameEl.value.trim() : '',
+        amount: amtEl ? Number(String(amtEl.value || '').replace(/,/g, '').trim()) || 0 : 0,
+        taxOrId: taxEl ? taxEl.value.trim().toUpperCase() : '',
+        phone: phoneEl ? phoneEl.value.trim() : '',
+        address: addrEl ? addrEl.value.trim() : ''
+      });
+    });
+    return {
+      summary: summary,
+      category: vt ? (vt.category || vt.prefix || '') : '',
+      month: '',
+      payees: payees
+    };
+  }
+
+  function openTaxWithholdingModal(voucherOrNull) {
+    initExtBridge();
+    pingExtBridge();
+    const draft = voucherOrNull || collectTaxDraftFromVoucherForm();
+    const emailEl = document.getElementById('taxEmailInput');
+    const catSel = document.getElementById('taxCategorySelect');
+    const catOther = document.getElementById('taxCategoryOtherInput');
+    const monthSel = document.getElementById('taxMonthSelect');
+    const evEl = document.getElementById('taxEventNameInput');
+    const resBox = document.getElementById('taxResultSummary');
+    const selAll = document.getElementById('taxSelectAllChk');
+
+    if (emailEl) emailEl.value = (state.user && state.user.email) || '';
+    const hintText = String(draft.summary || '') + ' ' + String(draft.category || '');
+    if (catSel) {
+      catSel.value = /稿費|設計|翻譯|執行業務/.test(hintText) ? '執行業務所得' : '個人所得';
+    }
+    if (catOther) {
+      catOther.value = '';
+      catOther.classList.add('hidden');
+    }
+    if (monthSel) monthSel.value = parseTaxMonthLabel(voucherOrNull);
+    if (evEl) evEl.value = String(draft.summary || '').trim();
+    if (resBox) { resBox.classList.add('hidden'); resBox.innerHTML = ''; }
+    if (selAll) selAll.checked = true;
+
+    const list = Array.isArray(draft.payees) && draft.payees.length > 0 ? draft.payees : [{ payeeName: '', amount: 0, taxOrId: '', phone: '', address: '' }];
+    const container = document.getElementById('taxPayeesContainer');
+    if (container) {
+      container.innerHTML = list.map(function (p, idx) {
+        const cleanName = String(p.payeeName || '').replace(/代墊$/, '').trim();
+        const isChecked = Boolean(cleanName || Number(p.amount) > 0 || list.length === 1);
+        return (
+          '<div class="tax-payee-row border border-slate-200 rounded-xl p-3 bg-white space-y-2.5" data-idx="' + idx + '">' +
+            '<div class="flex flex-wrap items-center justify-between gap-2 pb-1.5 border-b border-slate-100">' +
+              '<label class="inline-flex items-center gap-2 cursor-pointer font-bold text-xs text-slate-800">' +
+                '<input type="checkbox" class="tax-row-chk w-4 h-4 rounded border-slate-300" ' + (isChecked ? 'checked' : '') + ' />' +
+                '<span>受款人 #' + (idx + 1) + (cleanName ? ' — ' + esc(cleanName) : '') + '</span>' +
+              '</label>' +
+              '<div class="flex items-center gap-2">' +
+                '<span class="tax-row-status text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600">待送出</span>' +
+                '<button type="button" class="tax-row-prefill-btn px-2 py-1 rounded border border-amber-300 bg-amber-50 hover:bg-amber-100 text-amber-900 text-[11px] font-bold">🌐 開啟預填</button>' +
+              '</div>' +
+            '</div>' +
+            '<div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">' +
+              '<div>' +
+                '<label class="block text-[11px] text-slate-500 mb-0.5">講師姓名 <span class="text-red-500">*</span></label>' +
+                '<input type="text" class="form-input text-xs tax-name" value="' + esc(cleanName) + '" placeholder="姓名" />' +
+              '</div>' +
+              '<div>' +
+                '<label class="block text-[11px] text-slate-500 mb-0.5">身分證字號／居留證號 <span class="text-red-500">*</span></label>' +
+                '<input type="text" class="form-input text-xs font-mono uppercase tax-id" value="' + esc(p.taxOrId || '') + '" placeholder="例如 A123456789" />' +
+              '</div>' +
+              '<div>' +
+                '<label class="block text-[11px] text-slate-500 mb-0.5">連絡電話 <span class="text-red-500">*</span></label>' +
+                '<input type="text" class="form-input text-xs tax-phone" value="' + esc(p.phone || '') + '" placeholder="電話或手機" />' +
+              '</div>' +
+              '<div>' +
+                '<label class="block text-[11px] text-slate-500 mb-0.5">金額 <span class="text-red-500">*</span></label>' +
+                '<input type="number" class="form-input text-xs font-mono tax-amount" value="' + (Number(p.amount) > 0 ? Math.round(Number(p.amount)) : '') + '" placeholder="金額" />' +
+              '</div>' +
+              '<div class="sm:col-span-2 lg:col-span-4">' +
+                '<label class="block text-[11px] text-slate-500 mb-0.5">講師地址 <span class="text-red-500">*</span></label>' +
+                '<input type="text" class="form-input text-xs tax-address" value="' + esc(p.address || '') + '" placeholder="戶籍／通訊地址" />' +
+              '</div>' +
+              '<div>' +
+                '<label class="block text-[11px] text-slate-500 mb-0.5">是否為外籍講師（選填）</label>' +
+                '<select class="form-select text-xs tax-foreign">' +
+                  '<option value="">（非外籍免填）</option>' +
+                  '<option value="否">否</option>' +
+                  '<option value="是">是（需附居留證影本者請點開啟預填）</option>' +
+                '</select>' +
+              '</div>' +
+              '<div class="sm:col-span-1 lg:col-span-3">' +
+                '<label class="block text-[11px] text-slate-500 mb-0.5">外籍講師居留證（選填，非外籍免填）</label>' +
+                '<input type="text" class="form-input text-xs tax-arc" value="" placeholder="非外籍講師免填" />' +
+              '</div>' +
+            '</div>' +
+          '</div>'
+        );
+      }).join('');
+
+      container.querySelectorAll('.tax-row-prefill-btn').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+          const rowEl = btn.closest('.tax-payee-row');
+          if (!rowEl) return;
+          const payload = readTaxRowPayload(rowEl);
+          window.open(buildTaxPrefillUrl(payload), '_blank', 'noopener');
+        });
+      });
+    }
+
+    updateTaxExtStatusUi();
+    openModal('taxWithholdingModal');
+  }
+
+  function readTaxRowPayload(rowEl) {
+    const catSel = document.getElementById('taxCategorySelect');
+    const catOther = document.getElementById('taxCategoryOtherInput');
+    return {
+      emailAddress: (document.getElementById('taxEmailInput').value || '').trim(),
+      taxCategory: catSel ? catSel.value : '個人所得',
+      taxCategoryOther: catOther ? catOther.value.trim() : '',
+      month: (document.getElementById('taxMonthSelect').value || '').trim(),
+      eventName: (document.getElementById('taxEventNameInput').value || '').trim(),
+      lecturerName: (rowEl.querySelector('.tax-name').value || '').trim(),
+      idNumber: (rowEl.querySelector('.tax-id').value || '').trim().toUpperCase(),
+      phone: (rowEl.querySelector('.tax-phone').value || '').trim(),
+      amount: Math.round(Number(rowEl.querySelector('.tax-amount').value || 0) || 0),
+      address: (rowEl.querySelector('.tax-address').value || '').trim(),
+      isForeign: (rowEl.querySelector('.tax-foreign').value || '').trim(),
+      foreignArc: (rowEl.querySelector('.tax-arc').value || '').trim()
+    };
+  }
+
+  function buildTaxPrefillUrl(p) {
+    const u = new URLSearchParams();
+    u.set('usp', 'pp_url');
+    if (p.emailAddress) u.set('emailAddress', p.emailAddress);
+    if (p.taxCategory === '__other_option__') {
+      u.set('entry.1448382428', '__other_option__');
+      if (p.taxCategoryOther) u.set('entry.1448382428.other_option_response', p.taxCategoryOther);
+    } else if (p.taxCategory) {
+      u.set('entry.1448382428', p.taxCategory);
+    }
+    if (p.month) u.set('entry.1882041603', p.month);
+    if (p.lecturerName) u.set('entry.807523756', p.lecturerName);
+    if (p.idNumber) u.set('entry.1363422138', p.idNumber);
+    if (p.address) u.set('entry.692523530', p.address);
+    if (p.phone) u.set('entry.926458297', p.phone);
+    if (p.eventName) u.set('entry.1965617479', p.eventName);
+    if (p.amount > 0) u.set('entry.2122929599', String(p.amount));
+    if (p.isForeign) u.set('entry.859999366', p.isForeign);
+    if (p.foreignArc) u.set('entry.1318637620', p.foreignArc);
+    return TAX_FORM_VIEW_URL + '?' + u.toString();
+  }
+
+  function setTaxRowStatus(rowEl, text, kind) {
+    const el = rowEl.querySelector('.tax-row-status');
+    if (!el) return;
+    el.textContent = text;
+    if (kind === 'loading') el.className = 'tax-row-status text-[11px] font-semibold px-2 py-0.5 rounded-full bg-blue-100 text-blue-800';
+    else if (kind === 'ok') el.className = 'tax-row-status text-[11px] font-semibold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800';
+    else if (kind === 'err') el.className = 'tax-row-status text-[11px] font-semibold px-2 py-0.5 rounded-full bg-red-100 text-red-700';
+    else el.className = 'tax-row-status text-[11px] font-semibold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600';
+  }
+
+  async function submitSelectedTaxRowsSilent() {
+    if (!state.extBridge || !state.extBridge.ready) {
+      showToast('未偵測到南市圖小工具 v5.12+，請先安裝／更新或改點「開啟預填表單」。', 'error');
+      return;
+    }
+    const rows = Array.from(document.querySelectorAll('#taxPayeesContainer .tax-payee-row'))
+      .filter(function (r) { const c = r.querySelector('.tax-row-chk'); return c && c.checked; });
+    if (rows.length === 0) {
+      showToast('請至少勾選 1 位要送出的講師／受款人。', 'error');
+      return;
+    }
+
+    const payloads = [];
+    for (let i = 0; i < rows.length; i++) {
+      const p = readTaxRowPayload(rows[i]);
+      if (!p.emailAddress || !p.emailAddress.includes('@')) {
+        showToast('請填寫有效的「承辦人電子郵件」。', 'error');
+        return;
+      }
+      if (p.taxCategory === '__other_option__' && !p.taxCategoryOther) {
+        showToast('所得稅類別選擇「其他」時，請填寫類別說明。', 'error');
+        return;
+      }
+      if (!p.eventName) {
+        showToast('請填寫「活動名稱」。', 'error');
+        return;
+      }
+      const missing = [];
+      if (!p.lecturerName) missing.push('姓名');
+      if (!p.idNumber) missing.push('身分證字號');
+      if (!p.phone) missing.push('電話');
+      if (!p.address) missing.push('地址');
+      if (!p.amount || p.amount <= 0) missing.push('金額');
+      if (missing.length > 0) {
+        setTaxRowStatus(rows[i], '❌ 缺：' + missing.join('、'), 'err');
+        showToast('受款人「' + (p.lecturerName || '#' + (i + 1)) + '」尚缺必填欄位：' + missing.join('、'), 'error');
+        return;
+      }
+      payloads.push({ rowEl: rows[i], payload: p });
+    }
+
+    const hasForeign = payloads.some(function (x) { return x.payload.isForeign === '是'; });
+    if (hasForeign) {
+      if (!confirm('偵測到勾選項目含「外籍講師」，背景自動送出不會上傳居留證掃描檔。\n若需上傳檔案請按「取消」並改點該列的「開啟預填」；若確定僅送出文字資料請按「確定」。')) {
+        return;
+      }
+    }
+
+    const submitBtn = document.getElementById('taxSubmitSilentBtn');
+    const resBox = document.getElementById('taxResultSummary');
+    if (submitBtn) submitBtn.disabled = true;
+    let okCount = 0;
+    let failCount = 0;
+
+    for (let i = 0; i < payloads.length; i++) {
+      const item = payloads[i];
+      setTaxRowStatus(item.rowEl, '⏳ 背景送出中...', 'loading');
+      const res = await callExtSubmitTaxForm(item.payload);
+      if (res && res.success) {
+        okCount++;
+        setTaxRowStatus(item.rowEl, '✅ 已背景送出', 'ok');
+        const chk = item.rowEl.querySelector('.tax-row-chk');
+        if (chk) chk.checked = false;
+      } else {
+        failCount++;
+        const errMsg = (res && res.error) || '送出失敗';
+        setTaxRowStatus(item.rowEl, '❌ ' + errMsg, 'err');
+      }
+    }
+
+    if (submitBtn) submitBtn.disabled = !(state.extBridge && state.extBridge.ready);
+    if (resBox) {
+      resBox.classList.remove('hidden');
+      if (failCount === 0) {
+        resBox.className = 'p-3 rounded-lg border border-emerald-300 bg-emerald-50 text-emerald-900 text-xs font-semibold';
+        resBox.textContent = '✅ 已全數完成！共背景自動送出 ' + okCount + ' 份「列扣所得」表單（免開網頁）。';
+        showToast('已背景自動送出 ' + okCount + ' 份列扣所得表單！', 'success');
+      } else {
+        resBox.className = 'p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-950 text-xs font-semibold';
+        resBox.textContent = '完成：成功 ' + okCount + ' 份、失敗 ' + failCount + ' 份，請查看上方失敗項目的錯誤訊息或改用「開啟預填」。';
+      }
+    }
+  }
+
+  // =========================================================================
   // --- 啟動入口 ---
   // =========================================================================
 
@@ -6632,6 +6994,38 @@
       const ae = document.activeElement;
       if (ae && ae.tagName === 'INPUT' && ae.type === 'number') ae.blur();
     }, { passive: true });
+    initExtBridge();
+    const openTaxBtn = document.getElementById('openTaxFormFromVoucherBtn');
+    if (openTaxBtn) openTaxBtn.addEventListener('click', function () { openTaxWithholdingModal(null); });
+    const taxCatSel = document.getElementById('taxCategorySelect');
+    if (taxCatSel) {
+      taxCatSel.addEventListener('change', function () {
+        const oth = document.getElementById('taxCategoryOtherInput');
+        if (oth) oth.classList.toggle('hidden', taxCatSel.value !== '__other_option__');
+      });
+    }
+    const taxSelAll = document.getElementById('taxSelectAllChk');
+    if (taxSelAll) {
+      taxSelAll.addEventListener('change', function () {
+        document.querySelectorAll('#taxPayeesContainer .tax-row-chk').forEach(function (c) { c.checked = taxSelAll.checked; });
+      });
+    }
+    const taxSilentBtn = document.getElementById('taxSubmitSilentBtn');
+    if (taxSilentBtn) taxSilentBtn.addEventListener('click', submitSelectedTaxRowsSilent);
+    const taxPrefillAllBtn = document.getElementById('taxOpenPrefillAllBtn');
+    if (taxPrefillAllBtn) {
+      taxPrefillAllBtn.addEventListener('click', function () {
+        const rows = Array.from(document.querySelectorAll('#taxPayeesContainer .tax-payee-row'))
+          .filter(function (r) { const c = r.querySelector('.tax-row-chk'); return c && c.checked; });
+        if (rows.length === 0) {
+          showToast('請至少勾選 1 位講師／受款人。', 'error');
+          return;
+        }
+        rows.forEach(function (r) {
+          window.open(buildTaxPrefillUrl(readTaxRowPayload(r)), '_blank', 'noopener');
+        });
+      });
+    }
     loadConfig();
     bindGlobalEvents();
     tryRestoreSavedSession();

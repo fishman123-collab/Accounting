@@ -724,7 +724,10 @@
                 ＋ 再新增一位同案受款人
               </button>
 
-              <div class="flex items-center gap-3">
+              <div class="flex flex-wrap items-center gap-2.5">
+                <button type="button" id="openTaxFormFromVoucherBtn" class="px-4 py-2.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-sm shadow-sm inline-flex items-center gap-1.5" title="將目前表單受款人資料一鍵送出至「列扣所得」Google 表單">
+                  🧾 填報列扣所得
+                </button>
                 <button type="submit" id="submitVoucherBtn" class="px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-sm sm:text-base shadow-md inline-flex items-center gap-2">
                   <span id="submitVoucherBtnText">💾 確認送出並寫入試算表</span>
                 </button>
@@ -1421,6 +1424,82 @@
         <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="projectDetailModal">&times;</button>
       </div>
       <div id="pdm_body" class="p-5 overflow-y-auto flex-1 space-y-4"></div>
+    </div>
+  </div>
+
+  <!-- Modal J：🧾 填報「列扣所得」Google 表單（支援小工具免開網頁背景自動送出） (#taxWithholdingModal) -->
+  <div id="taxWithholdingModal" class="modal-backdrop">
+    <div class="bg-white rounded-2xl shadow-2xl border border-slate-200 w-full max-w-4xl max-h-[92vh] flex flex-col overflow-hidden">
+      <div class="px-6 py-4 border-b border-amber-200 bg-amber-50 flex items-start justify-between gap-3">
+        <div>
+          <h3 class="text-lg font-bold text-amber-950 flex flex-wrap items-center gap-2">
+            <span>🧾 填報「列扣所得」Google 表單</span>
+            <span id="taxExtStatusBadge" class="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-200 text-slate-700">偵測小工具連線中...</span>
+          </h3>
+          <p class="text-xs text-amber-800 mt-0.5">系統已自動帶入此單講師／受款人資訊，可直接透過「南市圖小工具 v5.12+」免開網頁背景送出；外籍講師如需上傳居留證掃描檔，請改點「🌐 開啟預填表單」。</p>
+        </div>
+        <button type="button" class="close-modal-btn text-slate-400 hover:text-slate-700 text-2xl leading-none font-bold" data-close="taxWithholdingModal">&times;</button>
+      </div>
+      <div class="p-5 overflow-y-auto flex-1 space-y-4">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 border border-slate-200 rounded-xl p-3.5">
+          <div class="sm:col-span-2">
+            <label for="taxEmailInput" class="form-label text-xs">承辦人電子郵件 <span class="text-red-500">*</span></label>
+            <input type="email" id="taxEmailInput" class="form-input text-sm" placeholder="yourname@tnml.tn.edu.tw" />
+          </div>
+          <div>
+            <label for="taxCategorySelect" class="form-label text-xs">所得稅類別 <span class="text-red-500">*</span></label>
+            <select id="taxCategorySelect" class="form-select text-sm">
+              <option value="個人所得">個人所得</option>
+              <option value="執行業務所得">執行業務所得</option>
+              <option value="不知道">不知道</option>
+              <option value="__other_option__">其他（自行輸入）</option>
+            </select>
+            <input type="text" id="taxCategoryOtherInput" class="form-input text-xs mt-1.5 hidden" placeholder="請輸入其他所得稅類別" />
+          </div>
+          <div>
+            <label for="taxMonthSelect" class="form-label text-xs">核銷月份 <span class="text-red-500">*</span></label>
+            <select id="taxMonthSelect" class="form-select text-sm">
+              <option value="1月">1月</option>
+              <option value="2月">2月</option>
+              <option value="3月">3月</option>
+              <option value="4月">4月</option>
+              <option value="5月">5月</option>
+              <option value="6月">6月</option>
+              <option value="7月">7月</option>
+              <option value="8月">8月</option>
+              <option value="9月">9月</option>
+              <option value="10月">10月</option>
+              <option value="11月">11月</option>
+              <option value="12月">12月</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2 lg:col-span-4">
+            <label for="taxEventNameInput" class="form-label text-xs">活動名稱 <span class="text-red-500">*</span></label>
+            <input type="text" id="taxEventNameInput" class="form-input text-sm" placeholder="請輸入活動名稱（預設帶入摘要）" />
+          </div>
+        </div>
+
+        <div class="flex items-center justify-between">
+          <div class="text-xs font-bold text-slate-700">勾選要送出的講師／受款人明細（每位將各送出 1 份表單）</div>
+          <label class="inline-flex items-center gap-1.5 text-xs text-slate-600 cursor-pointer">
+            <input type="checkbox" id="taxSelectAllChk" class="w-4 h-4 rounded border-slate-300" checked />
+            <span>全選／取消</span>
+          </label>
+        </div>
+        <div id="taxPayeesContainer" class="space-y-3"></div>
+        <div id="taxResultSummary" class="hidden p-3 rounded-lg border text-xs"></div>
+      </div>
+      <div class="px-6 py-3.5 border-t border-slate-200 bg-slate-50 flex flex-wrap items-center justify-between gap-2">
+        <button type="button" class="close-modal-btn px-4 py-2 rounded-lg border border-slate-300 bg-white hover:bg-slate-100 text-slate-700 text-xs font-semibold" data-close="taxWithholdingModal">關閉</button>
+        <div class="flex flex-wrap items-center gap-2">
+          <button type="button" id="taxOpenPrefillAllBtn" class="px-4 py-2 rounded-lg border border-amber-400 bg-amber-50 hover:bg-amber-100 text-amber-900 text-xs font-bold">
+            🌐 開啟預填表單（手動補檔／未裝小工具）
+          </button>
+          <button type="button" id="taxSubmitSilentBtn" class="px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:bg-slate-400 text-white text-xs sm:text-sm font-bold shadow-sm">
+            🚀 一鍵背景自動送出（免開表單）
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 
