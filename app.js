@@ -151,6 +151,7 @@
     internalHideZero: false,
     expandedProjectNames: {},
     expandedSubjectCodes: {},
+    expandedSubsidyGroups: {},
     formMode: 'CREATE', // 'CREATE' | 'EDIT'
     editingOriginalCode: '',
     editingFallbackRow: 0,
@@ -1302,13 +1303,43 @@
         subPreviewEl.textContent = previewParts.join('・') + (activeSubGroups.length > 2 ? ' 等' + activeSubGroups.length + '案' : '');
       }
     }
-    if (subCardEl) {
-      if (subGroups.length > 0) {
-        subCardEl.title = '各補助案／代辦經費獨立控管（點擊展開明細）：\n' + subGroups.map(function (g) {
-          return '• ' + g.groupName + '：餘額 $' + fmtMoney((g.totals && g.totals.balance) || 0);
-        }).join('\n');
+    const subPopEl = document.getElementById('kpiSubsidyPopover');
+    if (subCardEl) subCardEl.title = '';
+    if (subPopEl) {
+      if (subGroups.length === 0) {
+        subPopEl.innerHTML = '<div class="px-2.5 py-2 text-xs text-slate-400 text-center">尚無補助案／代辦資料</div>';
       } else {
-        subCardEl.title = '';
+        const popRows = subGroups.map(function (g) {
+          const bal = Math.round((g.totals && g.totals.balance) || 0);
+          const balCls = bal < 0 ? 'text-red-600 font-bold' : (bal === 0 ? 'text-slate-400' : 'text-indigo-700 font-bold');
+          return '<button type="button" class="kpi-sub-jump-item w-full text-left flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-indigo-50 text-xs transition" data-group="' + esc(g.groupName) + '">' +
+            '<span class="text-slate-700 truncate font-medium">' + esc(g.groupName) + '</span>' +
+            '<span class="font-mono whitespace-nowrap ' + balCls + '">$' + fmtMoney(bal) + '</span>' +
+          '</button>';
+        }).join('');
+        subPopEl.innerHTML =
+          '<div class="flex items-center justify-between px-2 py-1 border-b border-slate-100 mb-1">' +
+            '<span class="text-[11px] font-bold text-slate-500">各案獨立餘額（點選跳轉展開）</span>' +
+            '<button type="button" id="kpiSubsidyViewAllBtn" class="text-[11px] font-semibold text-indigo-600 hover:underline whitespace-nowrap">檢視總覽 ➔</button>' +
+          '</div>' + popRows;
+        subPopEl.querySelectorAll('.kpi-sub-jump-item').forEach(function (btn) {
+          btn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            const gName = btn.getAttribute('data-group');
+            jumpToSubsidyGroup(gName);
+          });
+        });
+        const viewAllBtn = document.getElementById('kpiSubsidyViewAllBtn');
+        if (viewAllBtn) {
+          viewAllBtn.addEventListener('click', function (ev) {
+            ev.stopPropagation();
+            subPopEl.classList.add('hidden');
+            const subTabBtn = document.querySelector('.dash-subtab[data-subtab="subsidy"]');
+            if (subTabBtn) subTabBtn.click();
+            const subPanel = document.getElementById('dash-subsidy');
+            if (subPanel) subPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+          });
+        }
       }
     }
 
@@ -2134,6 +2165,7 @@
     }
 
     const htmlParts = [];
+    const visibleGroupNames = [];
     groups.forEach(function (g) {
       const matchedItems = (g.items || []).filter(function (it) {
         if (hideZero && Math.round(it.reserved || 0) === 0 && Math.round(it.balance || 0) === 0 && Math.round(it.allocatable || 0) === 0) {
@@ -2143,40 +2175,56 @@
         return normText(g.groupName + ' ' + it.voucherBaseCode + ' ' + it.code3 + ' ' + it.subjectName).indexOf(kw) !== -1;
       });
       if (matchedItems.length === 0) return;
+      visibleGroupNames.push(g.groupName);
 
-      const rows = matchedItems.map(function (it) {
-        const isExp = Boolean(state.expandedSubjectCodes[it.voucherBaseCode]);
-        const balCls = it.balance < 0 ? 'text-red-600 font-bold' : 'text-emerald-700 font-bold';
-        const allocCls = it.allocatable < 0 ? 'text-red-600 font-semibold' : 'text-slate-700';
-        const canPick = /^\d+-\d+-\d{7}$/.test(it.voucherBaseCode);
-        const mainRow = '<tr class="border-b border-slate-100 hover:bg-slate-50 cursor-pointer toggle-subsidy-subj-row" data-code="' + esc(it.voucherBaseCode) + '">' +
-          '<td class="py-2 px-3 font-mono text-xs font-semibold text-blue-800 whitespace-nowrap">' + doorBadgeHtml(it.budgetDoor) + esc(it.voucherBaseCode) + '</td>' +
-          '<td class="py-2 px-3 text-xs sm:text-sm text-slate-800">' + esc(it.subjectName || g.groupName) + ' <span class="text-xs text-slate-400 ml-1">' + (isExp ? '▲' : '▼明細/計畫') + '</span></td>' +
-          '<td class="py-2 px-3 text-right font-mono text-xs sm:text-sm">$' + fmtMoney(it.reserved) + '</td>' +
-          '<td class="py-2 px-3 text-right font-mono text-xs sm:text-sm ' + balCls + '">$' + fmtMoney(it.balance) + '</td>' +
-          '<td class="py-2 px-3 text-right font-mono text-xs sm:text-sm ' + allocCls + '">$' + fmtMoney(it.allocatable) + '</td>' +
-          '<td class="py-2 px-3 text-center">' +
-            (canPick ? '<button type="button" class="quick-new-from-proj px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold" data-proj="" data-code="' + esc(it.voucherBaseCode) + '">＋登打</button>' : '-') +
-          '</td>' +
-        '</tr>';
-        if (!isExp) return mainRow;
-        const mCells = (it.monthly || []).map(function (m) {
-          return '<div class="p-1.5 rounded bg-white border border-slate-200 text-center">' +
-            '<div class="text-[10px] font-bold text-slate-500">' + m.month + '月</div>' +
-            '<div class="text-[11px] font-mono font-semibold text-indigo-800">$' + fmtMoney(m.spent) + '</div>' +
-          '</div>';
+      const isGroupExpanded = Boolean(kw) || Boolean(state.expandedSubsidyGroups[g.groupName]);
+
+      let tableHtml = '';
+      if (isGroupExpanded) {
+        const rows = matchedItems.map(function (it) {
+          const isExp = Boolean(state.expandedSubjectCodes[it.voucherBaseCode]);
+          const balCls = it.balance < 0 ? 'text-red-600 font-bold' : 'text-emerald-700 font-bold';
+          const allocCls = it.allocatable < 0 ? 'text-red-600 font-semibold' : 'text-slate-700';
+          const canPick = /^\d+-\d+-\d{7}$/.test(it.voucherBaseCode);
+          const mainRow = '<tr class="border-b border-slate-100 hover:bg-slate-50 cursor-pointer toggle-subsidy-subj-row" data-code="' + esc(it.voucherBaseCode) + '">' +
+            '<td class="py-2 px-3 font-mono text-xs font-semibold text-blue-800 whitespace-nowrap">' + doorBadgeHtml(it.budgetDoor) + esc(it.voucherBaseCode) + '</td>' +
+            '<td class="py-2 px-3 text-xs sm:text-sm text-slate-800">' + esc(it.subjectName || g.groupName) + ' <span class="text-xs text-slate-400 ml-1">' + (isExp ? '▲' : '▼明細/計畫') + '</span></td>' +
+            '<td class="py-2 px-3 text-right font-mono text-xs sm:text-sm">$' + fmtMoney(it.reserved) + '</td>' +
+            '<td class="py-2 px-3 text-right font-mono text-xs sm:text-sm ' + balCls + '">$' + fmtMoney(it.balance) + '</td>' +
+            '<td class="py-2 px-3 text-right font-mono text-xs sm:text-sm ' + allocCls + '">$' + fmtMoney(it.allocatable) + '</td>' +
+            '<td class="py-2 px-3 text-center">' +
+              (canPick ? '<button type="button" class="quick-new-from-proj px-2 py-1 rounded bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-semibold" data-proj="" data-code="' + esc(it.voucherBaseCode) + '">＋登打</button>' : '-') +
+            '</td>' +
+          '</tr>';
+          if (!isExp) return mainRow;
+          const mCells = (it.monthly || []).map(function (m) {
+            return '<div class="p-1.5 rounded bg-white border border-slate-200 text-center">' +
+              '<div class="text-[10px] font-bold text-slate-500">' + m.month + '月</div>' +
+              '<div class="text-[11px] font-mono font-semibold text-indigo-800">$' + fmtMoney(m.spent) + '</div>' +
+            '</div>';
+          }).join('');
+          return mainRow + '<tr class="bg-slate-50 border-b border-slate-200"><td colspan="6" class="p-3">' +
+            '<div class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-1.5">' + mCells + '</div>' +
+            renderSubjectProjectsBlockHtml(it.code3) +
+          '</td></tr>';
         }).join('');
-        return mainRow + '<tr class="bg-slate-50 border-b border-slate-200"><td colspan="6" class="p-3">' +
-          '<div class="grid grid-cols-4 sm:grid-cols-6 lg:grid-cols-12 gap-1.5">' + mCells + '</div>' +
-          renderSubjectProjectsBlockHtml(it.code3) +
-        '</td></tr>';
-      }).join('');
+
+        tableHtml =
+          '<div class="overflow-x-auto">' +
+            '<table class="min-w-full text-sm"><thead><tr class="bg-slate-50 text-slate-600 text-xs border-b border-slate-200 text-left">' +
+              '<th class="py-2 px-3">簽證號</th><th class="py-2 px-3">支出用途科目</th><th class="py-2 px-3 text-right">預控款項</th><th class="py-2 px-3 text-right">目前餘額</th><th class="py-2 px-3 text-right">尚可分配</th><th class="py-2 px-3 text-center">操作</th>' +
+            '</tr></thead><tbody>' + rows + '</tbody></table>' +
+          '</div>';
+      }
 
       htmlParts.push(
-        '<div class="border border-slate-200 rounded-xl overflow-hidden bg-white">' +
-          '<div class="px-4 py-3 bg-indigo-50/70 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">' +
-            '<div class="font-bold text-slate-800">' + esc(g.groupName) +
-              (g.statedBudget > 0 ? '<span class="ml-2 text-xs font-normal text-slate-600">（核定總預算：$' + fmtMoney(g.statedBudget) + '）</span>' : '') +
+        '<div class="border border-slate-200 rounded-xl overflow-hidden bg-white transition" data-subsidy-group="' + esc(g.groupName) + '">' +
+          '<div class="subsidy-group-header px-4 py-3 ' + (isGroupExpanded ? 'bg-indigo-50/70 border-b border-slate-200' : 'bg-white hover:bg-slate-50') + ' flex flex-wrap items-center justify-between gap-2 cursor-pointer select-none" data-group="' + esc(g.groupName) + '">' +
+            '<div class="font-bold text-slate-800 flex items-center gap-1.5">' +
+              '<span class="text-xs text-indigo-600 w-3.5 inline-block">' + (isGroupExpanded ? '▼' : '▶') + '</span>' +
+              '<span>' + esc(g.groupName) + '</span>' +
+              '<span class="text-xs font-normal text-slate-500">(' + matchedItems.length + ' 項)</span>' +
+              (g.statedBudget > 0 ? '<span class="ml-1 text-xs font-normal text-slate-500">｜核定總預算：$' + fmtMoney(g.statedBudget) + '</span>' : '') +
             '</div>' +
             '<div class="flex flex-wrap gap-3 text-xs">' +
               (g.totalsByDoor && g.totalsByDoor.current.count > 0 && g.totalsByDoor.capital.count > 0
@@ -2187,11 +2235,7 @@
               '<span>目前總餘額：<strong class="' + (g.totals.balance < 0 ? 'text-red-600' : 'text-indigo-700') + '">$' + fmtMoney(g.totals.balance) + '</strong></span>' +
             '</div>' +
           '</div>' +
-          '<div class="overflow-x-auto">' +
-            '<table class="min-w-full text-sm"><thead><tr class="bg-slate-50 text-slate-600 text-xs border-b border-slate-200 text-left">' +
-              '<th class="py-2 px-3">簽證號</th><th class="py-2 px-3">支出用途科目</th><th class="py-2 px-3 text-right">預控款項</th><th class="py-2 px-3 text-right">目前餘額</th><th class="py-2 px-3 text-right">尚可分配</th><th class="py-2 px-3 text-center">操作</th>' +
-            '</tr></thead><tbody>' + rows + '</tbody></table>' +
-          '</div>' +
+          tableHtml +
         '</div>'
       );
     });
@@ -2199,6 +2243,51 @@
     container.innerHTML = htmlParts.length > 0
       ? htmlParts.join('')
       : '<div class="text-center py-8 text-slate-400 text-sm">無相符的補助案科目</div>';
+
+    container.querySelectorAll('.subsidy-group-header').forEach(function (hdr) {
+      hdr.addEventListener('click', function () {
+        const gName = hdr.getAttribute('data-group');
+        state.expandedSubsidyGroups[gName] = !state.expandedSubsidyGroups[gName];
+        renderSubsidyGroups();
+      });
+    });
+
+    const toggleAllBtn = document.getElementById('subsidyToggleAllBtn');
+    if (toggleAllBtn) {
+      const allExpanded = visibleGroupNames.length > 0 && visibleGroupNames.every(function (n) { return Boolean(kw) || Boolean(state.expandedSubsidyGroups[n]); });
+      toggleAllBtn.textContent = allExpanded ? '📁 全部收合' : '📂 展開全部';
+      toggleAllBtn.disabled = visibleGroupNames.length === 0;
+    }
+  }
+
+  function jumpToSubsidyGroup(groupName) {
+    const subPopEl = document.getElementById('kpiSubsidyPopover');
+    if (subPopEl) subPopEl.classList.add('hidden');
+    const kwEl = document.getElementById('subsidyFilterKeyword');
+    if (kwEl) kwEl.value = '';
+    const groups = (state.budgetOverview && state.budgetOverview.subsidyGroups) || [];
+    const targetGroup = groups.find(function (g) { return g.groupName === groupName; });
+    const hideZeroEl = document.getElementById('subsidyHideZeroChk');
+    if (hideZeroEl && hideZeroEl.checked && targetGroup) {
+      const hasNonZero = (targetGroup.items || []).some(function (it) {
+        return !(Math.round(it.reserved || 0) === 0 && Math.round(it.balance || 0) === 0 && Math.round(it.allocatable || 0) === 0);
+      });
+      if (!hasNonZero) hideZeroEl.checked = false;
+    }
+    state.expandedSubsidyGroups[groupName] = true;
+    const subTabBtn = document.querySelector('.dash-subtab[data-subtab="subsidy"]');
+    if (subTabBtn) subTabBtn.click();
+    renderSubsidyGroups();
+    setTimeout(function () {
+      const targetEl = Array.from(document.querySelectorAll('#subsidyGroupsContainer [data-subsidy-group]')).find(function (el) {
+        return el.getAttribute('data-subsidy-group') === groupName;
+      });
+      if (targetEl) {
+        targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        targetEl.classList.add('ring-2', 'ring-indigo-500');
+        setTimeout(function () { targetEl.classList.remove('ring-2', 'ring-indigo-500'); }, 1500);
+      }
+    }, 60);
   }
 
   // =========================================================================
@@ -4977,13 +5066,28 @@
     if (subKwEl) subKwEl.oninput = renderSubsidyGroups;
     const subHideZeroEl = document.getElementById('subsidyHideZeroChk');
     if (subHideZeroEl) subHideZeroEl.addEventListener('change', renderSubsidyGroups);
+    const subToggleAllBtn = document.getElementById('subsidyToggleAllBtn');
+    if (subToggleAllBtn) {
+      subToggleAllBtn.addEventListener('click', function () {
+        const groups = (state.budgetOverview && state.budgetOverview.subsidyGroups) || [];
+        const allOpen = groups.length > 0 && groups.every(function (g) { return Boolean(state.expandedSubsidyGroups[g.groupName]); });
+        groups.forEach(function (g) {
+          state.expandedSubsidyGroups[g.groupName] = !allOpen;
+        });
+        renderSubsidyGroups();
+      });
+    }
     const kpiSubCard = document.getElementById('kpiSubsidyCard');
-    if (kpiSubCard) {
-      kpiSubCard.addEventListener('click', function () {
-        const subTabBtn = document.querySelector('.dash-subtab[data-subtab="subsidy"]');
-        if (subTabBtn) subTabBtn.click();
-        const subPanel = document.getElementById('dash-subsidy');
-        if (subPanel) subPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    const kpiSubPop = document.getElementById('kpiSubsidyPopover');
+    if (kpiSubCard && kpiSubPop) {
+      kpiSubCard.addEventListener('click', function (ev) {
+        if (ev.target.closest('#kpiSubsidyPopover')) return;
+        kpiSubPop.classList.toggle('hidden');
+      });
+      document.addEventListener('click', function (ev) {
+        if (!kpiSubCard.contains(ev.target)) {
+          kpiSubPop.classList.add('hidden');
+        }
       });
     }
 
