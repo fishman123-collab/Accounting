@@ -2163,12 +2163,15 @@
   function populateFormStaticOptions() {
     const mSel = document.getElementById('f_method');
     const prevVal = mSel.value;
-    const methods = state.expenseMethods.length > 0 ? state.expenseMethods : ['簽', '請購', '2000元以下', '差旅', '請購中'];
+    const rawMethods = state.expenseMethods.length > 0 ? state.expenseMethods : ['簽', '請購', '2000元以下', '差旅', '請購中'];
+    const methods = isReviewer() ? rawMethods : rawMethods.filter(function (m) { return m !== '請購'; });
     mSel.innerHTML = methods.map(function (m) {
       return '<option value="' + esc(m) + '">' + esc(m) + '</option>';
     }).join('');
     if (prevVal && methods.indexOf(prevVal) !== -1) {
       mSel.value = prevVal;
+    } else if (!isReviewer() && prevVal === '請購' && methods.indexOf('請購中') !== -1) {
+      mSel.value = '請購中';
     }
 
     const pills = document.getElementById('methodQuickPills');
@@ -2199,7 +2202,8 @@
 
     const mSel = document.getElementById('f_method');
     if (prefill && prefill.method) {
-      mSel.value = prefill.method;
+      const targetMethod = (!isReviewer() && prefill.method === '請購') ? '請購中' : prefill.method;
+      mSel.value = targetMethod;
     } else if (mSel.options.length > 0) {
       mSel.selectedIndex = 0;
     }
@@ -2264,13 +2268,14 @@
 
     const mSel = document.getElementById('f_method');
     if (voucher.method) {
-      if (Array.from(mSel.options).every(function (o) { return o.value !== voucher.method; })) {
+      const targetMethod = (!isReviewer() && voucher.method === '請購') ? '請購中' : voucher.method;
+      if (Array.from(mSel.options).every(function (o) { return o.value !== targetMethod; })) {
         const opt = document.createElement('option');
-        opt.value = voucher.method;
-        opt.textContent = voucher.method;
+        opt.value = targetMethod;
+        opt.textContent = targetMethod;
         mSel.appendChild(opt);
       }
-      mSel.value = voucher.method;
+      mSel.value = targetMethod;
     }
     updateMethodProcuringHint();
 
