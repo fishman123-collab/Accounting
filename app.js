@@ -1273,8 +1273,44 @@
       intTabBtn.textContent = '🏛️ 組內總經費科目 (' + ((bo.internalSubjects || []).length) + '項)';
     }
 
-    document.getElementById('kpiSubsidyBalance').textContent = 'NT$ ' + fmtMoney(bo.subsidyBalanceTotal);
-    document.getElementById('kpiSubsidyGroupCount').textContent = (bo.subsidyGroups || []).length;
+    const subGroups = bo.subsidyGroups || [];
+    const activeSubGroups = subGroups
+      .filter(function (g) { return Math.round((g.totals && g.totals.balance) || 0) !== 0; })
+      .sort(function (a, b) { return Math.abs((b.totals && b.totals.balance) || 0) - Math.abs((a.totals && a.totals.balance) || 0); });
+    const subStatusEl = document.getElementById('kpiSubsidyStatus');
+    const subPreviewEl = document.getElementById('kpiSubsidyPreview');
+    const subCardEl = document.getElementById('kpiSubsidyCard');
+    if (subStatusEl) {
+      if (subGroups.length === 0) {
+        subStatusEl.textContent = '尚無補助案';
+      } else if (activeSubGroups.length === 0) {
+        subStatusEl.textContent = subGroups.length + ' 案全數執行完畢';
+      } else {
+        subStatusEl.textContent = activeSubGroups.length + ' / ' + subGroups.length + ' 案尚有餘額';
+      }
+    }
+    if (subPreviewEl) {
+      if (subGroups.length === 0) {
+        subPreviewEl.textContent = '專款專用・各自控管';
+      } else if (activeSubGroups.length === 0) {
+        subPreviewEl.textContent = '所有補助案皆已執行歸零';
+      } else {
+        const previewParts = activeSubGroups.slice(0, 2).map(function (g) {
+          const shortName = String(g.groupName || '').replace(/^\d{3}年/, '').slice(0, 8);
+          return shortName + ' $' + fmtMoney((g.totals && g.totals.balance) || 0);
+        });
+        subPreviewEl.textContent = previewParts.join('・') + (activeSubGroups.length > 2 ? ' 等' + activeSubGroups.length + '案' : '');
+      }
+    }
+    if (subCardEl) {
+      if (subGroups.length > 0) {
+        subCardEl.title = '各補助案／代辦經費獨立控管（點擊展開明細）：\n' + subGroups.map(function (g) {
+          return '• ' + g.groupName + '：餘額 $' + fmtMoney((g.totals && g.totals.balance) || 0);
+        }).join('\n');
+      } else {
+        subCardEl.title = '';
+      }
+    }
 
     const ps = bo.pendingSummary || {};
     document.getElementById('kpiPendingCount').textContent = ps.voucherCount || 0;
@@ -2076,8 +2112,22 @@
     if (!bo || !container) return;
     const kwEl = document.getElementById('subsidyFilterKeyword');
     const kw = normText(kwEl ? kwEl.value : '');
+    const hideZeroEl = document.getElementById('subsidyHideZeroChk');
+    const hideZero = Boolean(hideZeroEl && hideZeroEl.checked);
+    const zeroBadgeEl = document.getElementById('subsidyZeroCountBadge');
 
     const groups = bo.subsidyGroups || [];
+    if (zeroBadgeEl) {
+      let zCnt = 0;
+      groups.forEach(function (g) {
+        (g.items || []).forEach(function (it) {
+          if (Math.round(it.reserved || 0) === 0 && Math.round(it.balance || 0) === 0 && Math.round(it.allocatable || 0) === 0) {
+            zCnt++;
+          }
+        });
+      });
+      zeroBadgeEl.textContent = String(zCnt);
+    }
     if (groups.length === 0) {
       container.innerHTML = '<div class="text-center py-8 text-slate-400 text-sm">尚無補助案經費資料</div>';
       return;
@@ -2086,6 +2136,9 @@
     const htmlParts = [];
     groups.forEach(function (g) {
       const matchedItems = (g.items || []).filter(function (it) {
+        if (hideZero && Math.round(it.reserved || 0) === 0 && Math.round(it.balance || 0) === 0 && Math.round(it.allocatable || 0) === 0) {
+          return false;
+        }
         if (!kw) return true;
         return normText(g.groupName + ' ' + it.voucherBaseCode + ' ' + it.code3 + ' ' + it.subjectName).indexOf(kw) !== -1;
       });
@@ -4922,6 +4975,17 @@
     });
     const subKwEl = document.getElementById('subsidyFilterKeyword');
     if (subKwEl) subKwEl.oninput = renderSubsidyGroups;
+    const subHideZeroEl = document.getElementById('subsidyHideZeroChk');
+    if (subHideZeroEl) subHideZeroEl.addEventListener('change', renderSubsidyGroups);
+    const kpiSubCard = document.getElementById('kpiSubsidyCard');
+    if (kpiSubCard) {
+      kpiSubCard.addEventListener('click', function () {
+        const subTabBtn = document.querySelector('.dash-subtab[data-subtab="subsidy"]');
+        if (subTabBtn) subTabBtn.click();
+        const subPanel = document.getElementById('dash-subsidy');
+        if (subPanel) subPanel.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      });
+    }
 
     // 簽證號智慧下拉篩選（組內經費 & 補助案，輸入 135 即出現選項並自動展開使用計畫清單）
     const setupSubjFilterCombo = function (inputId, toggleId, ddId, getItemsFn, renderFn) {

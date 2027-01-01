@@ -519,12 +519,13 @@
             </div>
           </div>
 
-          <div class="bg-white rounded-xl px-4 py-3 border border-slate-200 border-l-4 border-l-indigo-500 hover:shadow-sm transition">
-            <div class="text-[11px] font-semibold text-slate-500">補助案／代辦總餘額</div>
-            <div class="text-xl font-bold text-slate-900 mt-0.5 font-mono" id="kpiSubsidyBalance">$0</div>
-            <div class="mt-1 text-[11px] text-slate-500">
-              共 <strong id="kpiSubsidyGroupCount" class="text-slate-700">0</strong> 項計畫群組
+          <div class="bg-white rounded-xl px-4 py-3 border border-indigo-200 border-l-4 border-l-indigo-500 cursor-pointer hover:bg-indigo-50/40 hover:shadow-sm transition" id="kpiSubsidyCard">
+            <div class="text-[11px] font-semibold text-indigo-800 flex items-center justify-between">
+              <span>補助案／代辦狀態</span>
+              <span class="text-indigo-600">明細 ➔</span>
             </div>
+            <div class="text-lg font-bold text-slate-900 mt-0.5 leading-tight" id="kpiSubsidyStatus">尚無補助案</div>
+            <div class="mt-1 text-[11px] text-slate-500 truncate" id="kpiSubsidyPreview">專款專用・各自控管</div>
           </div>
 
           <div class="bg-white rounded-xl px-4 py-3 border border-amber-200 border-l-4 border-l-amber-500 cursor-pointer hover:bg-amber-50/40 hover:shadow-sm transition" id="kpiPendingCard">
@@ -663,10 +664,16 @@
           <!-- 子視圖 C：補助案及代辦經費總覽 -->
           <div id="dash-subsidy" class="dash-subpanel hidden p-4 sm:p-5 space-y-4">
             <div class="flex flex-wrap justify-between items-center gap-2">
-              <div class="relative w-full max-w-md" id="subsidySearchWrap">
-                <input type="text" id="subsidyFilterKeyword" class="form-input pr-8" placeholder="輸入補助案簽證號（如 262）或關鍵字查詢..." autocomplete="off" />
-                <button type="button" id="toggleSubsidySubjDdBtn" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600">▼</button>
-                <div id="subsidySubjectDropdown" class="combo-dropdown hidden"></div>
+              <div class="flex flex-wrap items-center gap-2 w-full lg:w-auto">
+                <div class="relative w-full sm:w-80" id="subsidySearchWrap">
+                  <input type="text" id="subsidyFilterKeyword" class="form-input pr-8" placeholder="輸入補助案簽證號（如 262）或關鍵字查詢..." autocomplete="off" />
+                  <button type="button" id="toggleSubsidySubjDdBtn" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600">▼</button>
+                  <div id="subsidySubjectDropdown" class="combo-dropdown hidden"></div>
+                </div>
+                <label class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-indigo-200 bg-indigo-50/70 hover:bg-indigo-100/70 text-xs font-semibold text-indigo-900 cursor-pointer select-none whitespace-nowrap" title="隱藏「預控款項、目前餘額、尚可分配」皆為 $0 的科目與補助案">
+                  <input type="checkbox" id="subsidyHideZeroChk" class="rounded border-indigo-400 text-indigo-600 focus:ring-indigo-500" />
+                  <span>只看尚有餘額（隱藏皆 $0：<span id="subsidyZeroCountBadge">0</span>）</span>
+                </label>
               </div>
               <button type="button" id="openAddSubsidyBtn" class="hidden px-3.5 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white text-xs sm:text-sm font-bold shadow-sm">
                 ➕ 新增中央補助／代辦計畫
