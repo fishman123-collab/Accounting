@@ -302,7 +302,7 @@
 
     state.cfg.gasUrl = String(base.GAS_WEB_APP_URL || '').trim();
     state.cfg.clientId = String(base.GOOGLE_CLIENT_ID || '').trim();
-    state.cfg.title = String(base.SYSTEM_TITLE || '2026 南市圖推廣組經費控管系統').trim();
+    state.cfg.title = String(base.SYSTEM_TITLE || (new Date().getFullYear() + ' 南市圖經費控管系統')).trim();
 
     document.title = state.cfg.title;
     const t1 = document.getElementById('authSystemTitle');

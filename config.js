@@ -18,6 +18,6 @@ window.TNML_CONFIG = {
   // Google Cloud OAuth 2.0 Client ID (結尾為 .apps.googleusercontent.com)
   GOOGLE_CLIENT_ID: "799932119777-ts9s6b6ns0biih5dlr91lnjvbk838olg.apps.googleusercontent.com",
 
-  // 系統標題
-  SYSTEM_TITLE: "2026 南市圖推廣組經費控管系統"
+  // 系統標題（動態顯示目前西元年）
+  SYSTEM_TITLE: new Date().getFullYear() + " 南市圖經費控管系統"
 };
