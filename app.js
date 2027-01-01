@@ -1323,7 +1323,7 @@
     });
 
     if (filtered.length === 0) {
-      container.innerHTML = '<div class="text-center py-10 text-slate-400 text-sm">沒有符合篩選條件的專案計畫</div>';
+      container.innerHTML = '<div class="text-center py-12 text-slate-400"><div class="text-2xl mb-1.5">📂</div><div class="text-sm font-medium">沒有符合篩選條件的專案計畫</div></div>';
       return;
     }
 
@@ -3574,7 +3574,7 @@
 
     const tbody = document.getElementById('recordsTbody');
     if (pageItems.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="py-10 text-center text-slate-400">找不到符合篩選條件的簽付紀錄</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="py-12 text-center text-slate-400"><div class="text-2xl mb-1.5">🔍</div><div class="text-sm font-medium">找不到符合篩選條件的簽付紀錄</div></td></tr>';
     } else {
       tbody.innerHTML = pageItems.map(function (v) {
         const isBlank = Boolean(v.isBlankSlot);
@@ -3592,11 +3592,11 @@
                 '<div class="text-[11px] text-slate-400 mt-0.5">建檔：' + esc(v.createDateDisplay || v.createDate || '-') + '</div>'));
 
         const multiBadge = v.payees.length > 1
-          ? '<span class="ml-1 px-1.5 py-0.2 rounded bg-indigo-100 text-indigo-800 text-[11px] font-bold">👥 ' + v.payees.length + '人</span>'
+          ? '<span class="ml-1 px-1.5 py-0.5 rounded bg-indigo-100 text-indigo-800 text-[11px] font-bold">👥 ' + v.payees.length + '人</span>'
           : '';
-        const payeeNames = isBlank
+        const payeeHtml = isBlank
           ? '<span class="text-slate-400 italic">（空號待用）</span>'
-          : (v.payees.map(function (p) { return p.payeeName || '(未填)'; }).slice(0, 2).join('、') +
+          : esc(v.payees.map(function (p) { return p.payeeName || '(未填)'; }).slice(0, 2).join('、') +
             (v.payees.length > 2 ? ' 等' + v.payees.length + '人' : ''));
 
         // 空號待用不開放刪除/一般修改（自動給號或反向回填將自動複用）；待審核單可修改／刪除；已審核單對「管理員／審核者」或該科目「計畫預控」開放【更正】
@@ -3623,7 +3623,7 @@
               (v.source ? '<div class="text-xs font-semibold text-indigo-700 mb-0.5">📁 ' + esc(v.source) + '</div>' : '') +
               '<div class="text-slate-800 text-xs sm:text-sm line-clamp-2">' + esc(v.summary || '-') + '</div>' +
             '</td>' +
-            '<td class="py-3 px-3 align-top text-xs sm:text-sm text-slate-700">' + esc(payeeNames) + multiBadge + '</td>' +
+            '<td class="py-3 px-3 align-top text-xs sm:text-sm text-slate-700">' + payeeHtml + multiBadge + '</td>' +
             '<td class="py-3 px-3 align-top text-right font-mono font-bold text-slate-900 whitespace-nowrap">$' + fmtMoney(v.totalAmount) + '</td>' +
             '<td class="py-3 px-3 align-top text-xs text-slate-600 whitespace-nowrap">' +
               '<div>' + esc(v.creator || '-') + '</div>' +
@@ -3765,7 +3765,7 @@
     };
 
     if (pendingList.length === 0) {
-      tbody.innerHTML = '<tr><td colspan="7" class="py-12 text-center text-emerald-700 font-semibold">🎉 目前沒有任何待審核的簽付單！所有案件皆已完成審核。</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="7" class="py-12 text-center text-emerald-700"><div class="text-2xl mb-1.5">🎉</div><div class="text-sm font-semibold">目前沒有任何待審核的簽付單，所有案件皆已完成審核！</div></td></tr>';
       updateSelCount();
       return;
     }
