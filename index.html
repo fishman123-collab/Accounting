@@ -412,7 +412,7 @@
               </button>
               <div id="headerToolsMenu" class="ui-menu-panel hidden">
                 <button type="button" id="headerOpenSplitBtn" class="ui-menu-item">📊 支出科目分攤表</button>
-                <button type="button" id="headerOpenAdvanceBtn" class="ui-menu-item">📄 預借款項申請單（空白）</button>
+                <button type="button" id="headerOpenAdvanceBtn" class="ui-menu-item">📄 預借款項申請單</button>
                 <div class="my-1 border-t border-slate-100"></div>
                 <button type="button" id="openInternalTransferHistoryBtn" class="ui-menu-item">
                   <span>📜 內部勻用紀錄</span>
@@ -1630,11 +1630,22 @@
       <div class="px-6 py-4 border-b border-slate-200 bg-white flex items-center justify-between gap-3">
         <div>
           <h3 class="text-lg font-bold text-slate-800">📄 預借款項申請單（A4 列印）</h3>
-          <p class="text-xs text-slate-500 mt-0.5">已由簽付單自動帶入欄位，微調確認後可直接開啟 A4 滿版列印或存為草稿檔。</p>
+          <p class="text-xs text-slate-500 mt-0.5">可從下方快速搜尋帶入既有簽付單，或留空直接手動填寫／列印空白表單。</p>
         </div>
         <button type="button" class="close-modal-btn modal-close-icon text-2xl leading-none font-bold" data-close="advanceLoanModal">&times;</button>
       </div>
       <div class="p-5 overflow-y-auto flex-1 space-y-3">
+        <div class="bg-blue-50/60 border border-blue-200 rounded-xl p-3 space-y-1.5">
+          <div class="flex items-center justify-between gap-2">
+            <label for="al_voucherComboInput" class="form-label text-xs text-blue-900 mb-0">從既有簽付單帶入（選填，留空可手動填寫或列印空白表單）</label>
+            <button type="button" id="al_clearVoucherBtn" class="text-[11px] px-2 py-0.5 rounded bg-white border border-blue-200 hover:bg-blue-100 text-blue-800 font-semibold whitespace-nowrap">清空重填</button>
+          </div>
+          <div class="relative">
+            <input type="text" id="al_voucherComboInput" class="form-input text-xs pr-8" placeholder="輸入簽付號（如 127001）、摘要、受款人或計畫名稱搜尋..." autocomplete="off" />
+            <button type="button" id="al_voucherComboToggle" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600" title="展開全部簽付單">▼</button>
+            <div id="al_voucherComboDropdown" class="combo-dropdown hidden"></div>
+          </div>
+        </div>
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
             <label for="al_dept" class="form-label text-xs">組別</label>
@@ -1720,12 +1731,12 @@
         <button type="button" class="close-modal-btn modal-close-icon text-2xl leading-none font-bold" data-close="expenseSplitModal">&times;</button>
       </div>
       <div class="p-5 overflow-y-auto flex-1 space-y-3">
-        <div class="bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-2">
-          <div class="text-xs font-bold text-slate-700">快速加入既有簽付單</div>
-          <div class="flex flex-wrap gap-2">
-            <input type="text" id="es_voucherSearch" class="form-input text-xs flex-1 min-w-[140px]" placeholder="搜尋簽付號／摘要／受款人..." />
-            <select id="es_voucherSelect" class="form-select text-xs flex-[2] min-w-[220px]"></select>
-            <button type="button" id="es_addVoucherBtn" class="px-3 py-1.5 rounded-lg bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold whitespace-nowrap">＋ 加入此單</button>
+        <div class="bg-teal-50/60 border border-teal-200 rounded-xl p-3 space-y-1.5">
+          <label for="es_voucherComboInput" class="form-label text-xs text-teal-900 mb-0">快速加入既有簽付單（輸入關鍵字或點擊 ▼ 選擇，點選即自動加入下方明細）</label>
+          <div class="relative">
+            <input type="text" id="es_voucherComboInput" class="form-input text-xs pr-8" placeholder="輸入簽付號、摘要、受款人或計畫關鍵字，點選選項即加入..." autocomplete="off" />
+            <button type="button" id="es_voucherComboToggle" class="absolute inset-y-0 right-0 px-2.5 text-slate-400 hover:text-slate-600" title="展開全部簽付單">▼</button>
+            <div id="es_voucherComboDropdown" class="combo-dropdown hidden"></div>
           </div>
         </div>
         <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">

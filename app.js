@@ -7092,18 +7092,52 @@
     if (el) el.textContent = amountToChineseUpper(val);
   }
 
-  function openAdvanceLoanModal(voucher) {
-    const tIso = todayIso();
-    const dept = (state.activeContext && state.activeContext.dept) || state.activeDept || '推廣組';
-    const dEl = document.getElementById('al_date');
-    const dueEl = document.getElementById('al_dueDate');
-    document.getElementById('al_dept').value = dept;
-    dEl.value = tIso;
-    dueEl.value = addDaysToIso(tIso, 30);
-    document.getElementById('al_bizPlan').value = '教育科學文化支出-文化支出-文化業務-圖書館業務';
-    document.getElementById('al_chkCross').checked = true;
-    document.getElementById('al_chkWire').checked = true;
+  function renderVoucherComboItems(dropdownEl, query, onPick) {
+    if (!dropdownEl) return;
+    const kw = normText(query || '');
+    const list = (state.vouchers || []).filter(function (v) {
+      if (v.isBlankSlot) return false;
+      if (!kw) return true;
+      const pyText = (v.payees || []).map(function (p) { return p.payeeName || ''; }).join(' ');
+      return normText((v.voucherCode || '') + ' ' + (v.summary || '') + ' ' + (v.source || '') + ' ' + pyText).indexOf(kw) !== -1;
+    }).slice(0, 60);
 
+    if (list.length === 0) {
+      dropdownEl.innerHTML = '<div class="px-3 py-2.5 text-xs text-slate-400">找不到符合條件的簽付單</div>';
+      dropdownEl.classList.remove('hidden');
+      return;
+    }
+
+    dropdownEl.innerHTML = list.map(function (v, idx) {
+      const firstPayee = ((v.payees && v.payees[0]) ? v.payees[0].payeeName : '') || '';
+      const payeeTag = firstPayee ? ('・' + firstPayee + (v.payees.length > 1 ? ' 等' + v.payees.length + '人' : '')) : '';
+      return (
+        '<div class="combo-item" data-idx="' + idx + '">' +
+          '<div class="flex items-center justify-between gap-2">' +
+            '<span class="font-mono font-bold text-blue-700 text-xs">' + esc(v.voucherCode || '(無簽證號)') + '</span>' +
+            '<span class="font-mono font-semibold text-slate-700 text-xs whitespace-nowrap">$' + fmtMoney(v.totalAmount) + '</span>' +
+          '</div>' +
+          '<div class="text-[11px] text-slate-600 truncate mt-0.5">' +
+            (v.source ? '<span class="text-indigo-700 font-semibold">[' + esc(v.source) + ']</span> ' : '') +
+            esc((v.summary || '-') + payeeTag) +
+          '</div>' +
+        '</div>'
+      );
+    }).join('');
+
+    dropdownEl.querySelectorAll('.combo-item').forEach(function (el) {
+      el.addEventListener('mousedown', function (ev) {
+        ev.preventDefault();
+        const i = Number(el.getAttribute('data-idx'));
+        const chosen = list[i];
+        if (chosen && typeof onPick === 'function') onPick(chosen);
+      });
+    });
+    dropdownEl.classList.remove('hidden');
+  }
+
+  function fillAdvanceLoanFieldsFromVoucher(voucher) {
+    const tIso = todayIso();
     if (voucher) {
       const vt = (voucher.baseCode && state.voucherTypeMap[voucher.baseCode]) || (voucher.code3 && state.voucherTypeMap[voucher.code3]) || null;
       const firstPayee = (voucher.payees && voucher.payees[0]) || {};
@@ -7117,6 +7151,10 @@
       document.getElementById('al_purpose').value = voucher.summary || '';
       document.getElementById('al_amount').value = Math.round(Number(voucher.totalAmount) || 0);
       document.getElementById('al_payee').value = payeeText;
+      const comboInp = document.getElementById('al_voucherComboInput');
+      if (comboInp) {
+        comboInp.value = (voucher.voucherCode || '') + '｜$' + fmtMoney(voucher.totalAmount) + '｜' + (voucher.summary || '').slice(0, 24);
+      }
     } else {
       document.getElementById('al_workPlan').value = '';
       document.getElementById('al_useCategory').value = '';
@@ -7125,8 +7163,27 @@
       document.getElementById('al_purpose').value = '';
       document.getElementById('al_amount').value = '';
       document.getElementById('al_payee').value = '';
+      const comboInp = document.getElementById('al_voucherComboInput');
+      if (comboInp) comboInp.value = '';
     }
     updateAdvanceLoanUpper();
+  }
+
+  function openAdvanceLoanModal(voucher) {
+    const tIso = todayIso();
+    const dept = (state.activeContext && state.activeContext.dept) || state.activeDept || '推廣組';
+    const dEl = document.getElementById('al_date');
+    const dueEl = document.getElementById('al_dueDate');
+    document.getElementById('al_dept').value = dept;
+    dEl.value = tIso;
+    dueEl.value = addDaysToIso(tIso, 30);
+    document.getElementById('al_bizPlan').value = '教育科學文化支出-文化支出-文化業務-圖書館業務';
+    document.getElementById('al_chkCross').checked = true;
+    document.getElementById('al_chkWire').checked = true;
+
+    const alDrop = document.getElementById('al_voucherComboDropdown');
+    if (alDrop) alDrop.classList.add('hidden');
+    fillAdvanceLoanFieldsFromVoucher(voucher || null);
     openModal('advanceLoanModal');
   }
 
@@ -7194,19 +7251,25 @@
     updateExpenseSplitTotal();
   }
 
-  function populateExpenseSplitVoucherSelect() {
-    const sel = document.getElementById('es_voucherSelect');
-    if (!sel) return;
-    const kw = normText((document.getElementById('es_voucherSearch') && document.getElementById('es_voucherSearch').value) || '');
-    const list = (state.vouchers || []).filter(function (v) {
-      if (v.isBlankSlot) return false;
-      if (!kw) return true;
-      return normText(v.voucherCode + ' ' + v.summary + ' ' + v.source).indexOf(kw) !== -1;
-    }).slice(0, 80);
-    sel.innerHTML = '<option value="">-- 選擇要加入的簽付單 --</option>' +
-      list.map(function (v) {
-        return '<option value="' + esc(v.voucherCode || v.groupKey) + '">' + esc((v.voucherCode || '') + '｜$' + fmtMoney(v.totalAmount) + '｜' + (v.summary || '').slice(0, 26)) + '</option>';
-      }).join('');
+  function applyVoucherToExpenseSplit(v) {
+    if (!v) return;
+    if (!document.getElementById('es_sharedDesc').value.trim()) {
+      document.getElementById('es_sharedDesc').value = v.summary || '';
+    }
+    const data = resolveExpenseSplitRowFromVoucher(v);
+    const emptyRow = Array.from(document.querySelectorAll('#es_rowsContainer .es-row')).find(function (r) {
+      return !r.querySelector('.es-plan').value.trim()
+        && !r.querySelector('.es-subj').value.trim()
+        && !r.querySelector('.es-amount').value.trim();
+    });
+    if (emptyRow) {
+      emptyRow.querySelector('.es-plan').value = data.planName || '';
+      emptyRow.querySelector('.es-subj').value = data.subjectName || '';
+      emptyRow.querySelector('.es-amount').value = data.amount > 0 ? Math.round(data.amount) : '';
+      updateExpenseSplitTotal();
+    } else {
+      addExpenseSplitRow(data);
+    }
   }
 
   function openExpenseSplitModal(initialVouchers) {
@@ -7231,7 +7294,10 @@
       addExpenseSplitRow({});
       addExpenseSplitRow({});
     }
-    populateExpenseSplitVoucherSelect();
+    const esInp = document.getElementById('es_voucherComboInput');
+    const esDrop = document.getElementById('es_voucherComboDropdown');
+    if (esInp) esInp.value = '';
+    if (esDrop) esDrop.classList.add('hidden');
     openModal('expenseSplitModal');
   }
 
@@ -7735,22 +7801,76 @@
         reader.readAsText(f);
       });
     }
-    // 支出科目分攤表綁定
+    // 預借款項申請單智慧搜尋下拉選單綁定
+    const alComboInp = document.getElementById('al_voucherComboInput');
+    const alComboTog = document.getElementById('al_voucherComboToggle');
+    const alComboDrop = document.getElementById('al_voucherComboDropdown');
+    const alClearBtn = document.getElementById('al_clearVoucherBtn');
+    const pickAlVoucher = function (v) {
+      fillAdvanceLoanFieldsFromVoucher(v);
+      if (alComboDrop) alComboDrop.classList.add('hidden');
+      showToast('已帶入簽付單：' + (v.voucherCode || ''), 'success');
+    };
+    if (alComboInp && alComboDrop) {
+      alComboInp.addEventListener('input', function () {
+        renderVoucherComboItems(alComboDrop, alComboInp.value, pickAlVoucher);
+      });
+      alComboInp.addEventListener('focus', function () {
+        renderVoucherComboItems(alComboDrop, alComboInp.value, pickAlVoucher);
+      });
+      alComboInp.addEventListener('blur', function () {
+        setTimeout(function () { alComboDrop.classList.add('hidden'); }, 150);
+      });
+    }
+    if (alComboTog && alComboInp && alComboDrop) {
+      alComboTog.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      alComboTog.addEventListener('click', function () {
+        if (!alComboDrop.classList.contains('hidden')) {
+          alComboDrop.classList.add('hidden');
+          return;
+        }
+        renderVoucherComboItems(alComboDrop, '', pickAlVoucher);
+        alComboInp.focus();
+      });
+    }
+    if (alClearBtn) {
+      alClearBtn.addEventListener('click', function () {
+        fillAdvanceLoanFieldsFromVoucher(null);
+        if (alComboDrop) alComboDrop.classList.add('hidden');
+      });
+    }
+
+    // 支出科目分攤表綁定（智慧搜尋下拉選單）
     const openEsBtn = document.getElementById('openExpenseSplitFromRecordsBtn');
     if (openEsBtn) openEsBtn.addEventListener('click', function () { openExpenseSplitModal([]); });
-    const esSearchEl = document.getElementById('es_voucherSearch');
-    if (esSearchEl) esSearchEl.addEventListener('input', populateExpenseSplitVoucherSelect);
-    const esAddVBtn = document.getElementById('es_addVoucherBtn');
-    if (esAddVBtn) {
-      esAddVBtn.addEventListener('click', function () {
-        const key = (document.getElementById('es_voucherSelect').value || '').trim();
-        if (!key) return;
-        const v = (state.vouchers || []).find(function (x) { return x.voucherCode === key || x.groupKey === key; });
-        if (!v) return;
-        if (!document.getElementById('es_sharedDesc').value.trim()) {
-          document.getElementById('es_sharedDesc').value = v.summary || '';
+    const esComboInp = document.getElementById('es_voucherComboInput');
+    const esComboTog = document.getElementById('es_voucherComboToggle');
+    const esComboDrop = document.getElementById('es_voucherComboDropdown');
+    const pickEsVoucher = function (v) {
+      applyVoucherToExpenseSplit(v);
+      if (esComboInp) esComboInp.value = '';
+      if (esComboDrop) esComboDrop.classList.add('hidden');
+    };
+    if (esComboInp && esComboDrop) {
+      esComboInp.addEventListener('input', function () {
+        renderVoucherComboItems(esComboDrop, esComboInp.value, pickEsVoucher);
+      });
+      esComboInp.addEventListener('focus', function () {
+        renderVoucherComboItems(esComboDrop, esComboInp.value, pickEsVoucher);
+      });
+      esComboInp.addEventListener('blur', function () {
+        setTimeout(function () { esComboDrop.classList.add('hidden'); }, 150);
+      });
+    }
+    if (esComboTog && esComboInp && esComboDrop) {
+      esComboTog.addEventListener('mousedown', function (ev) { ev.preventDefault(); });
+      esComboTog.addEventListener('click', function () {
+        if (!esComboDrop.classList.contains('hidden')) {
+          esComboDrop.classList.add('hidden');
+          return;
         }
-        addExpenseSplitRow(resolveExpenseSplitRowFromVoucher(v));
+        renderVoucherComboItems(esComboDrop, '', pickEsVoucher);
+        esComboInp.focus();
       });
     }
     const esAddRowBtn = document.getElementById('es_addRowBtn');
