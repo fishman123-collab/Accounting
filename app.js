@@ -1626,9 +1626,36 @@
   let currentPmMode = 'CREATE';
   let currentPmProjectName = '';
 
-  function getCtrlSubjectOptionsHtml(selectedCode3) {
+  function getPmSubjectList() {
     const bo = state.budgetOverview;
-    const list = (bo && bo.controlSubjectCodes) || [];
+    if (bo && Array.isArray(bo.controlSubjectCodes) && bo.controlSubjectCodes.length > 0) {
+      return bo.controlSubjectCodes;
+    }
+    const seen = {};
+    const fallback = [];
+    const addSubj = function (s) {
+      const c3 = String((s && s.code3) || '').trim();
+      if (!c3 || !/^\d{3}$/.test(c3) || seen[c3]) return;
+      seen[c3] = true;
+      fallback.push({
+        code3: c3,
+        baseCode: (s && s.voucherBaseCode) || '',
+        subjectName: (s && s.subjectName) || '',
+        budgetDoor: (s && s.budgetDoor) || '經常門',
+        fundType: (s && s.fundType) || '市預算'
+      });
+    };
+    if (bo) {
+      (bo.internalSubjects || []).forEach(addSubj);
+      (bo.subsidyGroups || []).forEach(function (g) {
+        (g.items || []).forEach(addSubj);
+      });
+    }
+    return fallback;
+  }
+
+  function getCtrlSubjectOptionsHtml(selectedCode3) {
+    const list = getPmSubjectList();
     return '<option value="">-- 選擇簽證號科目 --</option>' + list.map(function (c) {
       return '<option value="' + esc(c.code3) + '"' + (c.code3 === selectedCode3 ? ' selected' : '') + '>' + esc(c.code3 + ' ' + c.subjectName) + '</option>';
     }).join('');
@@ -1637,8 +1664,7 @@
   function addPmAllocRow(code3, amount) {
     const wrap = document.getElementById('pm_allocRows');
     if (!wrap) return;
-    const bo = state.budgetOverview;
-    const list = (bo && bo.controlSubjectCodes) || [];
+    const list = getPmSubjectList();
     const initObj = code3 ? list.find(function (c) { return c.code3 === String(code3).trim(); }) : null;
     const initDisplay = initObj ? (initObj.code3 + ' ' + initObj.subjectName) : (code3 || '');
 
@@ -1751,6 +1777,7 @@
         }
       }, 150);
     });
+    toggleBtn.onmousedown = function (ev) { ev.preventDefault(); };
     toggleBtn.onclick = function () {
       if (dd.classList.contains('hidden')) {
         renderDd('');
