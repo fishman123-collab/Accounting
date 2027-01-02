@@ -1867,6 +1867,39 @@
     document.getElementById('pm_status').disabled = isCtrlOnly;
     document.getElementById('pm_period').value = p ? (p.period || '') : '';
     document.getElementById('pm_period').readOnly = isCtrlOnly;
+
+    const ownerSel = document.getElementById('pm_owner');
+    if (ownerSel) {
+      const targetOwner = isEdit ? ((p && p.owner) || '') : ((state.user && state.user.username) || '');
+      const myGroup = normalizeStaffGroup((state.activeContext && state.activeContext.dept) || (state.user && state.user.unit) || '');
+      const sameGrp = [];
+      const otherGrp = [];
+      const seenNames = {};
+      (state.staffList || []).forEach(function (st) {
+        const nm = String((st && st.name) || '').trim();
+        if (!nm || seenNames[nm]) return;
+        seenNames[nm] = true;
+        if (normalizeStaffGroup(st.unit) === myGroup) sameGrp.push(nm);
+        else otherGrp.push(nm);
+      });
+      let optHtml = '<option value="">-- 請選擇承辦人 --</option>';
+      if (sameGrp.length > 0) {
+        optHtml += '<optgroup label="本組同仁">' + sameGrp.map(function (nm) {
+          return '<option value="' + esc(nm) + '">' + esc(nm) + '</option>';
+        }).join('') + '</optgroup>';
+      }
+      if (otherGrp.length > 0) {
+        optHtml += '<optgroup label="其他組別同仁">' + otherGrp.map(function (nm) {
+          return '<option value="' + esc(nm) + '">' + esc(nm) + '</option>';
+        }).join('') + '</optgroup>';
+      }
+      if (targetOwner && !seenNames[targetOwner]) {
+        optHtml += '<option value="' + esc(targetOwner) + '">' + esc(targetOwner) + '</option>';
+      }
+      ownerSel.innerHTML = optHtml;
+      ownerSel.value = targetOwner;
+      ownerSel.disabled = isCtrlOnly;
+    }
     document.getElementById('pm_allocLabel').textContent = isEdit ? '增減簽證號額度（輸入正數增列、負數減列）' : '初始匡列簽證號額度';
     document.getElementById('pm_reason').value = '';
     document.getElementById('pm_reasonWrap').classList.toggle('hidden', !isEdit);
@@ -5237,6 +5270,7 @@
       pmForm.onsubmit = async function (ev) {
         ev.preventDefault();
         const projectName = document.getElementById('pm_name').value.trim();
+        const owner = (document.getElementById('pm_owner') && document.getElementById('pm_owner').value || '').trim();
         const status = document.getElementById('pm_status').value;
         const period = document.getElementById('pm_period').value.trim();
         const reason = document.getElementById('pm_reason').value.trim();
@@ -5258,8 +5292,8 @@
         try {
           const action = currentPmMode === 'EDIT' ? 'updateProject' : 'createProject';
           const payload = currentPmMode === 'EDIT'
-            ? { projectName: projectName, status: status, period: period, adjustments: rows.map(function (x) { return { code3: x.code3, delta: x.amt }; }), reason: reason }
-            : { projectName: projectName, status: status, period: period, allocations: rows.map(function (x) { return { code3: x.code3, amount: x.amt }; }) };
+            ? { projectName: projectName, owner: owner, status: status, period: period, adjustments: rows.map(function (x) { return { code3: x.code3, delta: x.amt }; }), reason: reason }
+            : { projectName: projectName, owner: owner, status: status, period: period, allocations: rows.map(function (x) { return { code3: x.code3, amount: x.amt }; }) };
           const res = await callGasApi(action, payload);
           if (!res || !res.success) { showToast((res && res.error) || '儲存失敗', 'error'); return; }
           if (res.data) applyInitialData(res.data);

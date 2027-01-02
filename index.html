@@ -1469,11 +1469,17 @@
       </div>
       <form id="projectManageForm" class="p-6 space-y-4 overflow-y-auto" novalidate>
         <div class="grid grid-cols-1 sm:grid-cols-12 gap-3">
-          <div class="sm:col-span-6">
+          <div class="sm:col-span-5">
             <label for="pm_name" class="form-label">計畫名稱 <span class="text-red-500">*</span></label>
             <input type="text" id="pm_name" class="form-input" placeholder="例如：116年嬰幼兒閱讀推廣計畫" />
           </div>
           <div class="sm:col-span-3">
+            <label for="pm_owner" class="form-label">承辦人</label>
+            <select id="pm_owner" class="form-select">
+              <option value="">-- 請選擇承辦人 --</option>
+            </select>
+          </div>
+          <div class="sm:col-span-2">
             <label for="pm_status" class="form-label">計畫狀態</label>
             <select id="pm_status" class="form-select">
               <option value="簽辦中">簽辦中</option>
@@ -1481,9 +1487,9 @@
               <option value="結案">結案</option>
             </select>
           </div>
-          <div class="sm:col-span-3">
+          <div class="sm:col-span-2">
             <label for="pm_period" class="form-label">執行期間</label>
-            <input type="text" id="pm_period" class="form-input" placeholder="例如：1~12月" />
+            <input type="text" id="pm_period" class="form-input" placeholder="1~12月" />
           </div>
         </div>
         <div id="pm_currentAllocBox" class="hidden p-3 rounded-lg bg-slate-50 border border-slate-200 text-xs space-y-1.5"></div>
