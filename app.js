@@ -1661,6 +1661,57 @@
     }).join('');
   }
 
+  function updatePmAllocSummary() {
+    const bar = document.getElementById('pm_allocSummaryBar');
+    if (!bar) return;
+    const rows = Array.from(document.querySelectorAll('#pm_allocRows .pm-alloc-row'));
+    let sum = 0;
+    let filledCount = 0;
+    const codeCounts = {};
+    rows.forEach(function (row) {
+      const code = ((row.querySelector('.pm-code') && row.querySelector('.pm-code').value) || '').trim();
+      const rawAmt = ((row.querySelector('.pm-amt') && row.querySelector('.pm-amt').value) || '').trim();
+      const amt = rawAmt !== '' ? (Number(rawAmt) || 0) : 0;
+      if (code) {
+        codeCounts[code] = (codeCounts[code] || 0) + 1;
+      }
+      if (code || rawAmt !== '') {
+        if (rawAmt !== '') sum += amt;
+        if (code && rawAmt !== '') filledCount++;
+      }
+    });
+    const dupCodes = Object.keys(codeCounts).filter(function (c) { return codeCounts[c] > 1; });
+    const dupHtml = dupCodes.length > 0
+      ? '<span class="px-2 py-0.5 rounded bg-red-100 text-red-700 font-bold">⚠️ 重複科目：' + esc(dupCodes.join('、')) + '</span>'
+      : '';
+
+    const isEdit = currentPmMode === 'EDIT';
+    if (isEdit) {
+      const bo = state.budgetOverview;
+      const p = (bo && bo.projectMap) ? bo.projectMap[currentPmProjectName] : null;
+      const baseTotal = p ? (Number(p.totalBudget) || 0) : 0;
+      const nextTotal = baseTotal + sum;
+      const sign = sum > 0 ? '+' : '';
+      const deltaCls = sum > 0 ? 'text-emerald-700' : (sum < 0 ? 'text-red-600' : 'text-slate-600');
+      bar.innerHTML =
+        '<div class="flex flex-wrap items-center gap-2">' +
+          '<span class="font-semibold text-slate-700">已填 ' + filledCount + ' 項調整</span>' +
+          dupHtml +
+        '</div>' +
+        '<div class="flex flex-wrap items-center gap-3">' +
+          '<span>本次增減：<strong class="font-mono ' + deltaCls + '">' + sign + '$' + fmtMoney(sum) + '</strong></span>' +
+          '<span>調整後總額：<strong class="font-mono text-sm text-emerald-800">NT$ ' + fmtMoney(nextTotal) + '</strong></span>' +
+        '</div>';
+    } else {
+      bar.innerHTML =
+        '<div class="flex flex-wrap items-center gap-2">' +
+          '<span class="font-semibold text-slate-700">已填 ' + filledCount + ' 項科目（共 ' + rows.length + ' 列）</span>' +
+          dupHtml +
+        '</div>' +
+        '<div>初始匡列總計：<strong class="font-mono text-sm text-emerald-800">NT$ ' + fmtMoney(sum) + '</strong></div>';
+    }
+  }
+
   function addPmAllocRow(code3, amount) {
     const wrap = document.getElementById('pm_allocRows');
     if (!wrap) return;
@@ -1702,6 +1753,7 @@
       textInp.value = c.code3 + ' ' + c.subjectName;
       dd.classList.add('hidden');
       hiIdx = -1;
+      updatePmAllocSummary();
     };
 
     const renderDd = function (q) {
@@ -1736,6 +1788,7 @@
       hiddenInp.value = '';
       hiIdx = -1;
       renderDd(textInp.value);
+      updatePmAllocSummary();
     });
     textInp.addEventListener('keydown', function (ev) {
       const items = dd.querySelectorAll('.combo-item');
@@ -1787,8 +1840,10 @@
       }
     };
 
-    row.querySelector('.pm-del-row').onclick = function () { row.remove(); };
+    row.querySelector('.pm-amt').addEventListener('input', updatePmAllocSummary);
+    row.querySelector('.pm-del-row').onclick = function () { row.remove(); updatePmAllocSummary(); };
     wrap.appendChild(row);
+    updatePmAllocSummary();
   }
 
   function openProjectManageModal(mode, projectName) {
@@ -1835,6 +1890,7 @@
     const wrap = document.getElementById('pm_allocRows');
     wrap.innerHTML = '';
     addPmAllocRow('', '');
+    updatePmAllocSummary();
     openModal('projectManageModal');
   }
 
